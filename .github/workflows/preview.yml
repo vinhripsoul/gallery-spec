@@ -20,13 +20,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - name: Stop here until the preview account is set up (docs/SETUP.md step 2)
+        id: ready
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::No preview: CLOUDFLARE_API_TOKEN_PREVIEW or CLOUDFLARE_ACCOUNT_ID_PREVIEW is not set yet."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.ready.outputs.ok == 'true'
+        uses: actions/checkout@v6
+      - if: steps.ready.outputs.ok == 'true'
+        uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm }
-      - run: npm ci
-      - name: Upload preview
+      - if: steps.ready.outputs.ok == 'true'
+        run: npm ci
+      - if: steps.ready.outputs.ok == 'true'
+        name: Upload preview
         run: npx wrangler preview -c wrangler.preview.toml --name "$NAME" --message "${GITHUB_SHA::7}" | tee out.txt
-      - name: Comment the address on the PR
+      - if: steps.ready.outputs.ok == 'true'
+        name: Comment the address on the PR
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -43,4 +57,5 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npx wrangler preview delete -c wrangler.preview.toml --name "$NAME" --skip-confirmation
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npx wrangler preview delete -c wrangler.preview.toml --name "$NAME" --skip-confirmation

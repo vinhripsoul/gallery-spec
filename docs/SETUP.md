@@ -45,6 +45,7 @@ A second, free, separate account, so preview code can never touch your real imag
 
 ## 3. Claude review
 On your PC run `claude setup-token` (uses your Claude plan) and add the result in GitHub as secret `CLAUDE_CODE_OAUTH_TOKEN`. The Claude GitHub App is already installed on this repo.
+The review only runs once `review.yml` is on `main` and unchanged in the PR. That's a safety rule of the Claude action: a PR can't rewrite the reviewer. So on this first PR it is skipped.
 
 ## 4. Cost alert
 In the production account: Manage Account > Billing > Billable Usage > **Create budget alert**. Enter your monthly limit in dollars and your email. It emails once when this month's usage-based spend passes it. It does not stop anything.
