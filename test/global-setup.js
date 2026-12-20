@@ -1,5 +1,5 @@
 // Starts the real app with `wrangler dev` (local D1 and R2, fresh state each run).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,9 +7,10 @@ import { join } from 'node:path';
 export const PORT = 8799;
 
 // Kill wrangler and its workerd children too, so a stale server never answers the next run.
+// On Windows taskkill must finish before the state folder is removed, or workerd still holds its files (EPERM).
 function stop(proc) {
   if (proc.exitCode !== null) return;
-  if (process.platform === 'win32') spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F']);
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
   else try { process.kill(-proc.pid, 'SIGTERM'); } catch {}
 }
 
@@ -30,5 +31,11 @@ export default async function setup() {
     if (Date.now() > deadline || proc.exitCode !== null) { stop(proc); throw new Error('wrangler dev did not start:\n' + log); }
     await new Promise((r) => setTimeout(r, 300));
   }
-  return () => { stop(proc); rmSync(state, { recursive: true, force: true }); };
+  return async () => {
+    stop(proc);
+    if (proc.exitCode === null) await new Promise((r) => { proc.once('exit', r); setTimeout(r, 5000); });
+    // Leftover temp files are harmless; a slow file release must not fail a passing run.
+    try { rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+    catch (e) { console.warn(`Could not remove test state folder ${state}: ${e.code}`); }
+  };
 }
