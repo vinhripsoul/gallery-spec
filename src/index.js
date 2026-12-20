@@ -1,0 +1,372 @@
+// Character gallery Worker. One owner, visitors only view. Rules: SPEC.md §3, ACCEPTANCE-visibility.md.
+import { PhotonImage, resize, draw_text, SamplingFilter } from '@cf-wasm/photon';
+
+const OWNER = 'owner'; // single owner for v1; every row still carries owner_id
+const SIGNED_TTL_S = 15 * 60;
+const RANK = { public: 0, unlisted: 1, private: 2 };
+const LEVELS = Object.keys(RANK);
+const DISPLAY_W = 1600, THUMB_W = 300;
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, kind TEXT NOT NULL, parent_id TEXT,
+    title TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT 'unlisted', tags TEXT NOT NULL DEFAULT '[]', cover_image_id TEXT,
+    content_type TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS relationships (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, label TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, token TEXT UNIQUE NOT NULL, item_id TEXT NOT NULL,
+    label TEXT, include_private INTEGER NOT NULL DEFAULT 0, download INTEGER NOT NULL DEFAULT 0, watermark INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0)`,
+];
+let schemaReady;
+const ensureSchema = (env) => (schemaReady ??= env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s))));
+
+// ---------- helpers ----------
+const rid = () => crypto.randomUUID().replaceAll('-', '');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const enc = new TextEncoder();
+async function hmac(env, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(env.SIGNING_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(msg)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const safeEqual = (a, b) => a.length === b.length && [...a].reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
+const clock = (req, env) => (env.ALLOW_TEST_CLOCK === '1' && req.headers.get('x-test-now')) ? Number(req.headers.get('x-test-now')) : Date.now();
+const json = (data, status = 200) => Response.json(data, { status });
+const NOT_FOUND_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>';
+const notFound = () => new Response(NOT_FOUND_HTML, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'x-robots-tag': 'noindex', 'cache-control': 'no-store' } });
+
+// ---------- data ----------
+async function loadWorld(env) {
+  const [items, rels] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM items WHERE owner_id = ? ORDER BY created_at, rowid').bind(OWNER),
+    env.DB.prepare('SELECT * FROM relationships WHERE owner_id = ?').bind(OWNER),
+  ]);
+  const byId = new Map(items.results.map((r) => [r.id, { ...r, tags: JSON.parse(r.tags) }]));
+  return { byId, all: [...byId.values()], rels: rels.results };
+}
+const loadLink = (env, col, val) => env.DB.prepare(`SELECT * FROM links WHERE owner_id = ? AND ${col} = ?`).bind(OWNER, val).first();
+
+function ancestry(world, id) {
+  const chain = [];
+  for (let cur = world.byId.get(id), seen = new Set(); cur && !seen.has(cur.id); cur = world.byId.get(cur.parent_id)) {
+    seen.add(cur.id); chain.push(cur);
+  }
+  return chain;
+}
+
+// THE visibility function. Strictest of the item and every ancestor.
+export function effectiveVisibility(world, id) {
+  const chain = ancestry(world, id);
+  if (!chain.length) return null;
+  return chain.reduce((v, it) => (RANK[it.visibility] > RANK[v] ? it.visibility : v), 'public');
+}
+
+const linkLive = (link, t) => link && !link.revoked && !(link.expires_at && t >= link.expires_at);
+
+// Can this viewer see this item? Every page, listing, count and image goes through here.
+function canSee(world, viewer, id) {
+  const eff = effectiveVisibility(world, id);
+  if (!eff) return false;
+  if (viewer.kind === 'owner') return true;
+  if (viewer.kind === 'visitor') return eff === 'public';
+  const { link, now } = viewer;
+  if (!linkLive(link, now)) return false;
+  if (!ancestry(world, id).some((it) => it.id === link.item_id)) return false;
+  return eff !== 'private' || !!link.include_private;
+}
+
+// ---------- image URLs ----------
+async function imageUrl(env, world, viewer, img, variant) {
+  if (viewer.kind === 'link' && variant === 'display' && viewer.link.watermark) variant = 'watermarked';
+  const plainOk = (variant === 'display' || variant === 'thumb') && effectiveVisibility(world, img.id) === 'public';
+  if (plainOk) return `/i/${img.id}/${variant}`;
+  const scope = viewer.kind === 'owner' ? 'o' : viewer.link.id;
+  const exp = Math.floor(viewer.now / 1000) + SIGNED_TTL_S;
+  const sig = await hmac(env, `${img.id}|${variant}|${exp}|${scope}`);
+  return `/i/${img.id}/${variant}?exp=${exp}&s=${scope}&sig=${sig}`;
+}
+
+async function serveImage(req, env, url, world, viewerOwner, id, variant) {
+  const img = world.byId.get(id);
+  if (!img || img.kind !== 'image' || !['display', 'thumb', 'original', 'watermarked'].includes(variant)) return notFound();
+  const now = clock(req, env);
+  const q = url.searchParams;
+  let signed = false;
+  if (q.has('sig')) {
+    const exp = Number(q.get('exp')), scope = q.get('s') || '';
+    const want = await hmac(env, `${id}|${variant}|${exp}|${scope}`);
+    if (!safeEqual(want, q.get('sig')) || now / 1000 > exp) return notFound();
+    if (scope === 'o') {
+      if (!viewerOwner) return notFound(); // owner-signed addresses only work with the owner logged in
+    } else {
+      // Re-check the link and the item's current visibility on every fetch.
+      const link = await loadLink(env, 'id', scope);
+      if (!link || !canSee(world, { kind: 'link', link, now }, id)) return notFound();
+      if (variant === 'original' && !link.download) return notFound();
+    }
+    signed = true;
+  } else if (!viewerOwner) {
+    if (variant !== 'display' && variant !== 'thumb') return notFound();
+    if (!canSee(world, { kind: 'visitor' }, id)) return notFound();
+  }
+  const obj = variant === 'watermarked' ? await watermarked(env, id) : await env.BUCKET.get(`${variant}/${id}`);
+  if (!obj) return notFound();
+  const etag = obj.httpEtag;
+  const isPublic = !signed && !viewerOwner;
+  const headers = {
+    'content-type': variant === 'original' ? img.content_type : 'image/webp',
+    'cache-control': isPublic ? 'public, no-cache' : 'private, no-store',
+    etag,
+    'content-disposition': `${variant === 'original' ? 'attachment' : 'inline'}; filename="${id}${variant === 'original' ? extFor(img.content_type) : '.webp'}"`,
+    'x-robots-tag': 'noindex',
+  };
+  if (isPublic && req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers });
+  return new Response(obj.body, { headers });
+}
+const extFor = (ct) => ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' })[ct] || '';
+
+async function watermarked(env, id) {
+  const key = `watermarked/${id}`;
+  const cached = await env.BUCKET.get(key);
+  if (cached) return cached;
+  const display = await env.BUCKET.get(`display/${id}`);
+  if (!display) return null;
+  const img = PhotonImage.new_from_byteslice(new Uint8Array(await display.arrayBuffer()));
+  const text = env.WATERMARK_TEXT || 'character gallery';
+  const w = img.get_width(), h = img.get_height(), size = Math.max(14, Math.round(w / 20));
+  for (let y = 0; y < h; y += size * 4) for (let x = (y / (size * 4)) % 2 ? -size * 3 : 0; x < w; x += size * text.length) draw_text(img, text, x, y, size);
+  const out = img.get_bytes_webp(); img.free();
+  await env.BUCKET.put(key, out, { httpMetadata: { contentType: 'image/webp' } });
+  return env.BUCKET.get(key);
+}
+
+function makeCopy(bytes, maxW) {
+  const src = PhotonImage.new_from_byteslice(bytes);
+  const w = src.get_width(), h = src.get_height();
+  const scale = Math.min(1, maxW / w);
+  const out = resize(src, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), SamplingFilter.Triangle);
+  const result = out.get_bytes_webp(); src.free(); out.free();
+  return result;
+}
+
+// ---------- pages ----------
+function page({ title, body, noindex, og = {} }) {
+  const robots = noindex ? '<meta name="robots" content="noindex">' : '';
+  const ogTags = Object.entries(og).filter(([, v]) => v).map(([k, v]) => `<meta property="og:${k}" content="${esc(v)}">`).join('');
+  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' };
+  if (noindex) headers['x-robots-tag'] = 'noindex';
+  return new Response(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>${robots}${ogTags}` +
+    `<style>img{-webkit-user-drag:none;user-select:none}</style></head>` +
+    `<body oncontextmenu="return false">${body}</body></html>`, { headers });
+}
+const FALLBACK = '/static/fallback-cover.svg';
+const pathFor = (it) => `/${{ folder: 'f', character: 'c', outfit: 'o' }[it.kind]}/${it.id}`;
+const childrenOf = (world, id, kinds) => world.all.filter((it) => it.parent_id === id && kinds.includes(it.kind));
+
+async function coverSrc(env, world, viewer, it) {
+  const cover = it.cover_image_id && world.byId.get(it.cover_image_id);
+  return cover && cover.kind === 'image' && canSee(world, viewer, cover.id) ? imageUrl(env, world, viewer, cover, 'thumb') : FALLBACK;
+}
+async function tile(env, world, viewer, base, it) {
+  return `<li><a href="${base}${pathFor(it)}"><img src="${esc(await coverSrc(env, world, viewer, it))}" alt=""><span>${esc(it.title)}</span></a></li>`;
+}
+async function gallery(env, world, viewer, parentId) {
+  const imgs = childrenOf(world, parentId, ['image']).filter((im) => canSee(world, viewer, im.id));
+  const parts = [];
+  for (const im of imgs) {
+    const display = await imageUrl(env, world, viewer, im, 'display');
+    const thumb = await imageUrl(env, world, viewer, im, 'thumb');
+    const dl = viewer.kind === 'owner' || (viewer.kind === 'link' && viewer.link.download)
+      ? ` <a href="${esc(await imageUrl(env, world, viewer, im, 'original'))}" download>download</a>` : '';
+    parts.push(`<li><a href="${esc(display)}"><img src="${esc(thumb)}" alt="${esc(im.title)}"></a>${dl}</li>`);
+  }
+  return { html: `<ul class="gallery">${parts.join('')}</ul>`, first: imgs[0] };
+}
+
+async function renderItemPage(env, world, viewer, base, it) {
+  const noindex = viewer.kind !== 'visitor' || effectiveVisibility(world, it.id) !== 'public';
+  const sees = (id) => canSee(world, viewer, id);
+  let body = `<h1>${esc(it.title)}</h1>`;
+  let ogImg;
+  if (it.kind === 'folder') {
+    const kids = childrenOf(world, it.id, ['folder', 'character']).filter((k) => sees(k.id));
+    body += `<p data-count="${kids.length}">${kids.length} item${kids.length === 1 ? '' : 's'}</p><ul class="grid">`;
+    for (const k of kids) body += await tile(env, world, viewer, base, k);
+    body += '</ul>';
+  } else {
+    if (it.tags.length) body += `<p>${it.tags.map((t) => `<a href="/tag/${encodeURIComponent(t)}">#${esc(t)}</a>`).join(' ')}</p>`;
+    const g = await gallery(env, world, viewer, it.id);
+    body += g.html;
+    if (g.first) ogImg = g.first;
+    if (it.kind === 'character') {
+      for (const o of childrenOf(world, it.id, ['outfit']).filter((o) => sees(o.id))) {
+        body += `<section><h2><a href="${base}${pathFor(o)}">${esc(o.title)}</a></h2>${(await gallery(env, world, viewer, o.id)).html}</section>`;
+      }
+      const rels = world.rels.filter((r) => r.from_id === it.id && world.byId.get(r.to_id) && sees(r.to_id));
+      if (rels.length) {
+        body += '<ul class="relationships">' + rels.map((r) =>
+          `<li data-relationship><a href="${base}/c/${r.to_id}">${esc(world.byId.get(r.to_id).title)}</a> ${esc(r.label)}</li>`).join('') + '</ul>';
+      }
+      const sibs = childrenOf(world, it.parent_id, ['character']).filter((s) => sees(s.id));
+      const i = sibs.findIndex((s) => s.id === it.id);
+      const nav = [[sibs[i - 1], 'prev'], [sibs[i + 1], 'next']].filter(([s]) => s)
+        .map(([s, rel]) => `<a rel="${rel}" href="${base}/c/${s.id}">${rel}: ${esc(s.title)}</a>`).join(' ');
+      if (nav) body += `<nav>${nav}</nav>`;
+    }
+  }
+  const cover = it.cover_image_id && world.byId.get(it.cover_image_id);
+  if (cover && cover.kind === 'image' && sees(cover.id)) ogImg = cover;
+  const og = { title: it.title, image: ogImg ? await imageUrl(env, world, viewer, ogImg, 'display') : '' };
+  return page({ title: it.title, body, noindex, og });
+}
+
+// Public surfaces list only what a visitor may see, whoever is asking.
+const publicCharacters = (world) => world.all.filter((it) => it.kind === 'character' && canSee(world, { kind: 'visitor' }, it.id));
+
+async function listingPage(env, world, title, items) {
+  const visitor = { kind: 'visitor', now: Date.now() };
+  let body = `<h1>${esc(title)}</h1><ul class="grid">`;
+  for (const it of items) body += await tile(env, world, visitor, '', it);
+  return page({ title, body: body + '</ul>' });
+}
+
+// ---------- owner API ----------
+async function ownerApi(req, env, url, parts) {
+  const body = req.headers.get('content-type')?.startsWith('application/json') ? await req.json().catch(() => ({})) : {};
+  const [, , res, id, action] = parts;
+  const vis = (v) => (v === undefined ? 'unlisted' : LEVELS.includes(v) ? v : null);
+  if (res === 'items' && req.method === 'POST' && !id) {
+    const v = vis(body.visibility);
+    if (!v || !['folder', 'character', 'outfit'].includes(body.kind)) return json({ error: 'bad input' }, 400);
+    const newId = rid();
+    await env.DB.prepare('INSERT INTO items (id, owner_id, kind, parent_id, title, visibility, tags, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(newId, OWNER, body.kind, body.parent_id ?? null, body.title, v, JSON.stringify(body.tags || []), Date.now()).run();
+    return json({ id: newId });
+  }
+  if (res === 'items' && id && req.method === 'GET') {
+    const row = await env.DB.prepare('SELECT * FROM items WHERE owner_id = ? AND id = ?').bind(OWNER, id).first();
+    return row ? json(row) : json({ error: 'not found' }, 404);
+  }
+  if (res === 'items' && id && req.method === 'PATCH') {
+    const sets = [], vals = [];
+    for (const k of ['title', 'visibility', 'parent_id', 'cover_image_id', 'tags']) {
+      if (body[k] === undefined) continue;
+      if (k === 'visibility' && !LEVELS.includes(body[k])) return json({ error: 'bad visibility' }, 400);
+      sets.push(`${k} = ?`); vals.push(k === 'tags' ? JSON.stringify(body[k]) : body[k]);
+    }
+    if (body.parent_id) {
+      const world = await loadWorld(env);
+      if (ancestry(world, body.parent_id).some((a) => a.id === id)) return json({ error: 'cycle' }, 400);
+    }
+    if (sets.length) await env.DB.prepare(`UPDATE items SET ${sets.join(', ')} WHERE owner_id = ? AND id = ?`).bind(...vals, OWNER, id).run();
+    return json({ ok: true });
+  }
+  if (res === 'images' && req.method === 'POST') {
+    const v = vis(url.searchParams.get('visibility') ?? undefined);
+    const parent = url.searchParams.get('parent_id');
+    if (!v || !parent) return json({ error: 'bad input' }, 400);
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    const ct = req.headers.get('content-type') || 'application/octet-stream';
+    const newId = rid();
+    await env.BUCKET.put(`original/${newId}`, bytes, { httpMetadata: { contentType: ct } }); // byte-for-byte
+    await env.BUCKET.put(`display/${newId}`, makeCopy(bytes, DISPLAY_W), { httpMetadata: { contentType: 'image/webp' } });
+    await env.BUCKET.put(`thumb/${newId}`, makeCopy(bytes, THUMB_W), { httpMetadata: { contentType: 'image/webp' } });
+    await env.DB.prepare('INSERT INTO items (id, owner_id, kind, parent_id, title, visibility, content_type, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(newId, OWNER, 'image', parent, url.searchParams.get('title') || '', v, ct, Date.now()).run();
+    return json({ id: newId });
+  }
+  if (res === 'relationships' && req.method === 'POST') {
+    await env.DB.prepare('INSERT INTO relationships (id, owner_id, from_id, to_id, label) VALUES (?,?,?,?,?)')
+      .bind(rid(), OWNER, body.from_id, body.to_id, body.label || '').run();
+    return json({ ok: true });
+  }
+  if (res === 'links' && req.method === 'POST' && !id) {
+    const token = rid();
+    await env.DB.prepare('INSERT INTO links (id, owner_id, token, item_id, label, include_private, download, watermark, expires_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .bind(rid(), OWNER, token, body.item_id, body.label ?? null, +!!body.include_private, +!!body.download, +!!body.watermark, body.expires_at ?? null).run();
+    return json({ token });
+  }
+  if (res === 'links' && id && req.method === 'POST' && (action === 'revoke' || action === 'reset')) {
+    const link = await loadLink(env, 'token', id);
+    if (!link) return json({ error: 'not found' }, 404);
+    await env.DB.prepare('UPDATE links SET revoked = 1 WHERE owner_id = ? AND id = ?').bind(OWNER, link.id).run();
+    if (action === 'revoke') return json({ ok: true });
+    const token = rid();
+    await env.DB.prepare('INSERT INTO links (id, owner_id, token, item_id, label, include_private, download, watermark, expires_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .bind(rid(), OWNER, token, link.item_id, link.label, link.include_private, link.download, link.watermark, link.expires_at).run();
+    return json({ token });
+  }
+  return json({ error: 'not found' }, 404);
+}
+
+async function isOwner(req, env) {
+  const m = (req.headers.get('cookie') || '').match(/(?:^|;\s*)session=([a-f0-9]+)/);
+  return !!m && safeEqual(m[1], await hmac(env, 'owner-session'));
+}
+
+// ---------- router ----------
+export default {
+  async fetch(req, env) {
+    await ensureSchema(env);
+    const url = new URL(req.url);
+    let parts = url.pathname.split('/');
+    const owner = await isOwner(req, env);
+
+    if (url.pathname === '/api/login' && req.method === 'POST') {
+      const { password } = await req.json().catch(() => ({}));
+      if (!env.OWNER_PASSWORD || typeof password !== 'string' || !safeEqual(password, env.OWNER_PASSWORD)) return json({ error: 'no' }, 401);
+      return new Response('{"ok":true}', { headers: { 'content-type': 'application/json',
+        'set-cookie': `session=${await hmac(env, 'owner-session')}; HttpOnly; Secure; SameSite=Lax; Path=/` } });
+    }
+    if (parts[1] === 'api') return owner ? ownerApi(req, env, url, parts) : json({ error: 'login required' }, 401);
+    if (req.method !== 'GET' && req.method !== 'HEAD') return notFound();
+    if (url.pathname === FALLBACK) {
+      return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="100%" height="100%" fill="#ddd"/></svg>',
+        { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
+    }
+
+    const world = await loadWorld(env);
+    if (parts[1] === 'i') return serveImage(req, env, url, world, owner, parts[2], parts[3]);
+
+    const now = clock(req, env);
+    let viewer = owner ? { kind: 'owner', now } : { kind: 'visitor', now };
+    let base = '';
+    if (parts[1] === 's') {
+      const link = await loadLink(env, 'token', parts[2] || '');
+      if (!linkLive(link, now)) return notFound();
+      viewer = { kind: 'link', link, now };
+      base = `/s/${link.token}`;
+      parts = ['', ...parts.slice(3)];
+    }
+
+    const kind = { f: 'folder', c: 'character', o: 'outfit' }[parts[1]];
+    if (kind && parts.length === 3) {
+      const it = world.byId.get(parts[2]);
+      if (!it || it.kind !== kind || !canSee(world, viewer, it.id)) return notFound();
+      return renderItemPage(env, world, viewer, base, it);
+    }
+    if (base) return notFound(); // share links open item pages only
+
+    const origin = url.origin;
+    const pubChars = publicCharacters(world);
+    switch (url.pathname) {
+      case '/': return listingPage(env, world, 'Gallery', pubChars);
+      case '/search': {
+        const q = (url.searchParams.get('q') || '').toLowerCase();
+        return listingPage(env, world, 'Search', q ? pubChars.filter((c) => c.title.toLowerCase().includes(q)) : []);
+      }
+      case '/sitemap.xml': {
+        const pub = world.all.filter((it) => it.kind !== 'image' && canSee(world, { kind: 'visitor' }, it.id));
+        return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
+          pub.map((it) => `<url><loc>${esc(origin + pathFor(it))}</loc></url>`).join('') + '</urlset>', { headers: { 'content-type': 'application/xml' } });
+      }
+      case '/rss.xml':
+        return new Response(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Gallery</title><link>${esc(origin)}/</link>` +
+          pubChars.map((c) => `<item><title>${esc(c.title)}</title><link>${esc(origin + pathFor(c))}</link></item>`).join('') +
+          '</channel></rss>', { headers: { 'content-type': 'application/rss+xml' } });
+    }
+    if (parts[1] === 'tag' && parts[2]) {
+      const tag = decodeURIComponent(parts[2]);
+      return listingPage(env, world, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
+    }
+    return notFound();
+  },
+};

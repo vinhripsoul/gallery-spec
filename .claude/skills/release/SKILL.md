@@ -1,0 +1,37 @@
+---
+name: release
+description: Release a new version of the character gallery. Use when the user says release, ship, deploy, push live, or put out a new version.
+---
+
+# Release
+
+Run these steps in order. Stop at the first failure and report it. Never skip a step.
+
+## 1. Tests
+Run `npm test`. If any test fails, stop and show the failures.
+TODO: no code or tests exist yet. Until `package.json` has a `test` script, stop here and say so.
+
+## 2. Visibility checks
+Run `npm run test:leaks`. If any fail, stop and show the failures.
+Then run the `access-reviewer` subagent on the diff since the last release tag. If it reports any problem, stop and show them.
+TODO: `test:leaks` script does not exist yet. Release tags do not exist yet; until they do, review the diff against `main`.
+
+## 3. Summarize changes
+Read the commits and diff since the last release. Write a short plain-language list of what changed for visitors and for the owner. No code terms. Call out anything that changes who can see what.
+
+## 4. Ask for approval
+Show the summary and ask the user: "Deploy this?" Wait for an explicit yes. Anything else means stop.
+
+## 5. Deploy
+Run `npm run deploy`.
+TODO: deploy script and Cloudflare setup do not exist yet.
+
+## 6. Check the live site
+On the live site, logged out, check one page of each kind:
+- **Public** page: loads, is in the sitemap, has no `noindex`.
+- **Unlisted** page: loads only through a share link; plain URL fails; has `noindex`; absent from homepage, sitemap, tag pages, search.
+- **Private** page: plain URL and a share link without "include private" both fail; absent everywhere.
+For unlisted and private images, confirm the image URL is signed and expires.
+TODO: no live URL or test pages yet. Record their addresses here once they exist.
+
+Report each check as pass or fail. If any fail, tell the user right away and suggest rolling back.

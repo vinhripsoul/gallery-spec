@@ -1,0 +1,31 @@
+# Character gallery
+
+Spec is SPEC.md. Where this file and the spec differ, the spec wins.
+
+## Commands
+- Dev: `npm run dev` (runs `wrangler dev`, local D1 and R2)
+- Test: `npm test`
+- Leak tests: `npm run test:leaks`. Must pass before every merge.
+- Deploy: `npm run deploy`. Ask first.
+
+## Rules
+- Store originals byte-for-byte. Resize and watermark only into copies.
+- Visitors get the display-size copy only. The original goes to the owner, or to a share link with download on.
+- Compute visibility in one function: strictest of the item and every ancestor. Every query, listing and count goes through it.
+- New items default to unlisted.
+- Serve unlisted and private images only through short-lived signed URLs.
+- A hidden item is absent everywhere: titles, OpenGraph, sitemap, RSS, search, tag pages, folder counts, next/prev, filenames.
+- A hidden related character removes the whole relationship, name included.
+- Delete means move to trash for 30 days.
+- Every table carries `owner_id`.
+- Every new surface that lists or names content gets a leak test.
+- After any change to pages, images, links or login, run the access-reviewer subagent and fix what it finds before reporting done.
+
+## Ask first
+- Anything that changes who can see what, or share-link defaults
+- Anything that touches stored originals or bucket access
+- Emptying trash or any permanent delete
+- Anything that costs money or adds a paid service
+- New dependencies or a hosting change
+- Migrations on existing data
+- Anything under SPEC "Do not want" or "Out of scope for v1"

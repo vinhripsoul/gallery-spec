@@ -1,0 +1,16 @@
+M1 ignore ancestors (only the item's own setting counts):
+13 14 32 36 37 
+M2 share links ignore include-private:
+09 13 17 22 33 34 36 39 
+M3 signed image URLs skip the re-check on fetch:
+34 38 40 
+M4 visitors can see unlisted:
+04 07 12 14 18 21 28 31 32 35 41 
+M5 share link ignores which item it is on:
+16 18 
+M6 unsigned image URLs for everyone:
+14 21 23 26 28 34 
+M7 revoked/expired links still count:
+38 39 40 
+M8 new items default to public:
+12 

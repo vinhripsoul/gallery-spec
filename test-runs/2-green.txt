@@ -1,0 +1,50 @@
+
+ RUN  v3.2.7 /home/user/gm
+
+ ✓ test/visibility.e2e.test.js > A. Pages > 01. A public page loads for any visitor at its plain address. 72ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 02. A public page is in the sitemap and has no `noindex`. 52ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 03. A public character shows on the homepage, in its folder, on its tag pages, in search and in RSS. 121ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 04. An unlisted page gives a visitor Not found at its plain address. 36ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 05. An unlisted page loads for a link holder whose link covers it. 30ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 06. An unlisted page opened through a share link has `noindex`. 25ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 07. An unlisted item never shows on the homepage, in the sitemap, RSS, search, tag pages, folder counts, next/prev, or anyone's relationship list. 150ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 08. A private page gives a visitor Not found. 22ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 09. A private page gives Not found to a link holder whose link does not have "include private". 24ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 10. A private page loads for a link holder whose link has "include private", with `noindex`. 25ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 11. The owner sees public, unlisted and private pages and images. 332ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 12. A new item with no visibility chosen is unlisted. 79ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 13. A public character inside a private folder acts exactly like a private character. 127ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 14. A public image on an unlisted character acts exactly like an unlisted image. 129ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 15. A private outfit or private image on a public character is hidden from visitors, and the rest of the character page still shows. 148ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 16. A share link on one character does not open any other character, even one in the same folder. 67ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 17. A share link on a folder covers everything inside it, including items added after the link was made. Private items inside show only if the link has "include private". 100ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 18. If a related character is hidden from the viewer, the whole relationship is gone: no name, no label, no placeholder. 77ms
+ ✓ test/visibility.e2e.test.js > A. Pages > 19. A hidden item's name never appears in another page's title, OpenGraph preview, next/prev link or folder count. 142ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 20. A public image's display copy loads from a plain, cacheable address. 88ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 21. An unlisted or private image loads only from a signed address. Its plain address gives Not found. 254ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 22. A signed image address is handed out only to a viewer allowed to see that image. 119ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 23. A signed image address stops working after it expires (proposed: 15 minutes). 136ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 24. Visitors and link holders get the display copy only, never the original, even for public images. 149ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 25. The original loads only for the owner, or for a link holder whose link has "download allowed". It comes back byte-for-byte identical to what was uploaded. 202ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 26. A share link with watermark on serves a watermarked copy. The stored original is unchanged afterwards. 195ms
+ ✓ test/visibility.e2e.test.js > B. Image files > 27. Image addresses and download filenames use random ids, never the item's title or character name. 89ms
+ ✓ test/visibility.e2e.test.js > C. Thumbnails > 28. A thumbnail follows the same rules as its image: plain address if public, signed address if unlisted or private. 221ms
+ ✓ test/visibility.e2e.test.js > C. Thumbnails > 29. A hidden image's thumbnail never shows in any grid, folder cover, homepage tile or OpenGraph preview, even when the page around it is visible. 173ms
+ ✓ test/visibility.e2e.test.js > C. Thumbnails > 30. If a public character's cover image is hidden, visitors see a fallback cover, not the hidden one. 88ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 31. Public to unlisted: from the next request, the plain page address gives Not found, and the page leaves the homepage, sitemap, RSS, search, tag pages and folder counts. Existing share links that cover it keep working. 230ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 32. Public to unlisted: the old plain image and thumbnail addresses stop working from the next request. No cached copy is served. 132ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 33. Public or unlisted to private: share links without "include private" give Not found for it from the next request. Links with "include private" keep working. 143ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 34. Any change to stricter: a signed image or thumbnail address handed out before the change stops working from the next request, even if it has not expired yet. 137ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 35. Private or unlisted to public: the plain address works and the item joins the homepage, sitemap, RSS, search and tag pages. 219ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 36. Making a folder stricter makes everything inside it stricter at once, including through share links made on a character inside it. 168ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 37. Moving an item into a stricter folder makes it stricter at once. 109ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 38. A revoked share link gives Not found for every page and image it covered, from the next request. Signed addresses it handed out stop working too. 125ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 39. Resetting a share link kills the old address and the new one works with the same rules. 83ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 40. An expired share link acts like a revoked one. 88ms
+ ✓ test/visibility.e2e.test.js > D. When visibility changes after a link was shared > 41. A share link never makes anything indexable: every page opened through a link has `noindex` and never joins the sitemap. 80ms
+
+ Test Files  1 passed (1)
+      Tests  41 passed (41)
+   Start at  19:19:10
+   Duration  5.34s (transform 52ms, setup 0ms, collect 56ms, tests 4.99s, environment 0ms, prepare 49ms)
+
