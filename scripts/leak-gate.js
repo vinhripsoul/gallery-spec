@@ -13,7 +13,7 @@ const norm = (s) => s.replace(/\s+/g, ' ').trim();
 
 const statements = (text) => {
   const map = new Map();
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     const m = line.match(/^(\d+)\.\s+(.*)$/);
     if (m) map.set(Number(m[1]), norm(m[2]));
   }
