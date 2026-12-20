@@ -16,5 +16,9 @@
   },
   "dependencies": {
     "@cf-wasm/photon": "^0.4.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261216.1": true
   }
 }
