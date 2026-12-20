@@ -1,0 +1,41 @@
+# Runs the leak gate on Windows, from a folder with a space in its path, twice in a row,
+# and checks that nothing is left listening afterwards. The owner deploys from Windows.
+name: Windows
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  WRANGLER_SEND_METRICS: 'false'
+jobs:
+  leak-gate-windows:
+    name: Leak gate on Windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 'C:\work dir\gallery-spec'
+    steps:
+      - uses: actions/checkout@v6
+        with: { path: src-checkout }
+      - name: Copy to a folder with a space
+        working-directory: ${{ github.workspace }}
+        run: |
+          New-Item -ItemType Directory -Force 'C:\work dir' | Out-Null
+          Copy-Item -Recurse src-checkout 'C:\work dir\gallery-spec'
+          git -C 'C:\work dir\gallery-spec' config core.autocrlf; exit 0
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: First run
+        run: npm run test:leaks
+      - name: Nothing left on the test port
+        run: |
+          $l = Get-NetTCPConnection -LocalPort 8799 -State Listen -ErrorAction SilentlyContinue
+          if ($l) { Get-Process -Id $l.OwningProcess | Format-Table Id, ProcessName; throw 'port 8799 still in use after the run' }
+          Get-Process workerd -ErrorAction SilentlyContinue | Format-Table Id, ProcessName
+      - name: Second run
+        run: npm run test:leaks
+      - name: Full tests
+        run: npm test
