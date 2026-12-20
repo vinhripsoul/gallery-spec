@@ -1,0 +1,26 @@
+# PR previews. Deployed ONLY to the separate preview Cloudflare account, which holds fake data.
+# It has no access to the production database or the real image bucket. Fill in the id in docs/SETUP.md step 2.
+name = "gallery-preview"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gallery-preview"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "gallery-preview-images"
+
+[previews]
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "gallery-preview"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[previews.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "gallery-preview-images"

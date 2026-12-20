@@ -5,8 +5,9 @@ Spec is SPEC.md. Where this file and the spec differ, the spec wins.
 ## Commands
 - Dev: `npm run dev` (runs `wrangler dev`, local D1 and R2)
 - Test: `npm test`
-- Leak tests: `npm run test:leaks`. Must pass before every merge.
-- Deploy: `npm run deploy`. Ask first.
+- Leak tests: `npm run test:leaks`. Must pass before every merge. Fails if any statement in ACCEPTANCE-visibility.md has no passing test.
+- Deploy: `npm run deploy`. Ask first. Runs leak gate and tests first, then a live check that rolls back on failure.
+- CI and setup: `.github/workflows/`, `docs/SETUP.md`.
 
 ## Rules
 - Store originals byte-for-byte. Resize and watermark only into copies.
