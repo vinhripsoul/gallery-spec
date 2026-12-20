@@ -26,7 +26,7 @@ try {
   const lists = home.html + sitemap.html + rss.html;
 
   const imgsOf = (html) => [...html.matchAll(/src="([^"]*\/i\/[^"]*)"/g)].map((m) => m[1].replaceAll('&amp;', '&'));
-  const imgId = (u) => u.split('/')[2];
+  const imgId = (u) => new URL(u, url).pathname.split('/')[2];
 
   const pub = await get(publicPage);
   const pubImgs = imgsOf(pub.html);
@@ -42,6 +42,7 @@ try {
   check('Unlisted page loads through its share link', shared.status === 200);
   check('Unlisted page through share link has noindex', noindex(shared));
   const imgs = imgsOf(shared.html);
+  check('Unlisted page through share link never links an original', imgs.every((u) => !u.includes('/original')));
   check('Unlisted page images use signed addresses', imgs.length > 0 && imgs.every((u) => /[?&]sig=/.test(u)));
   if (imgs[0]) check('Unlisted image plain address is Not found', (await get(`/i/${imgId(imgs[0])}/display`)).status === 404);
   check('Unlisted page absent from homepage, sitemap, RSS', !lists.includes(idOf(unlistedPage)));
