@@ -60,9 +60,13 @@ npx wrangler r2 bucket create gallery-originals-backup
 npx wrangler queues create gallery-backup
 cd backup && npx wrangler deploy && cd ..
 npx wrangler r2 bucket notification create gallery-images --event-type object-create --prefix original/ --queue gallery-backup
-npx wrangler r2 bucket lock add gallery-originals-backup keep-originals "" --retention-days 365
 ```
-What this does: every new original is copied to the backup bucket within seconds, and a nightly sweep at 03:00 UTC copies anything missed. The copier has no delete code, and the lock stops anyone (including you) deleting a backup copy for 365 days. Pick a different number of days if you like; after it, old backups of deleted art can be pruned by hand.
+**Lock: skipped for now, must do before the first real upload.** During the prototype test images would be pinned by the lock. Before you upload real art, run this (30 days to start; it cannot be undone):
+```
+npx wrangler r2 bucket lock add gallery-originals-backup keep-originals --prefix="" --retention-days 30
+```
+Until then, Claude is blocked from deleting from the backup bucket (`.claude/settings.json` deny rules) and the step 7 token has no R2 rights.
+What this does: every new original is copied to the backup bucket within seconds, and a nightly sweep at 03:00 UTC copies anything missed. The copier has no delete code, and, once added, the lock stops anyone (including you) deleting a backup copy for its retention days; after it, old backups of deleted art can be pruned by hand.
 The backup doubles storage: the free 10 GB then fits about 1,000 images at 5 MB. Past that, about $0.015 per GB per month.
 
 ## 6. Live check after each deploy
