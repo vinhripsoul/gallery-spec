@@ -5,7 +5,7 @@ compatibility_date = "2025-09-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "gallery"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "cd646d69-c582-437f-b70a-dd69a3845fc9"
 
 [[r2_buckets]]
 binding = "BUCKET"
