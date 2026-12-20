@@ -28,7 +28,11 @@
       "Bash(rm --recursive *)",
       "Bash(rmdir /s *)",
       "Bash(rd /s *)",
-      "Bash(Remove-Item * -Recurse*)"
+      "Bash(Remove-Item * -Recurse*)",
+      "Bash(*gallery-originals-backup*delete*)",
+      "Bash(*delete*gallery-originals-backup*)",
+      "Bash(*lifecycle*gallery-originals-backup*)",
+      "Bash(*lock remove*gallery-originals-backup*)"
     ]
   }
 }

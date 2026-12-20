@@ -1,0 +1,27 @@
+# Stage 8: copies every original image into a second, locked bucket. Never deletes anything.
+# Deploy only after the owner says yes (docs/SETUP.md step 5).
+name = "gallery-backup"
+main = "index.js"
+compatibility_date = "2025-09-01"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "SRC"
+bucket_name = "gallery-images"
+
+[[r2_buckets]]
+binding = "DST"
+bucket_name = "gallery-originals-backup"
+
+[[queues.producers]]
+binding = "QUEUE"
+queue = "gallery-backup"
+
+[[queues.consumers]]
+queue = "gallery-backup"
+max_batch_size = 10
+max_retries = 10
+
+# Nightly sweep at 03:00 UTC: re-queues any original that is missing from the backup.
+[triggers]
+crons = ["0 3 * * *"]

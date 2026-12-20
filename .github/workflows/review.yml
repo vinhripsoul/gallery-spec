@@ -1,0 +1,35 @@
+# Stage 3: Claude reviews each PR with the project's access-reviewer rules and posts one comment.
+name: Claude review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+jobs:
+  review:
+    # Never for PRs from forks: they get no secrets anyway.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            The PR branch is checked out. Compare it with origin/${{ github.base_ref }}.
+
+            1. Run the `access-reviewer` subagent on this PR's changes and keep its findings word for word.
+            2. Check the diff for correctness bugs, and for anything that breaks a rule in CLAUDE.md.
+               Flag loudly any change that weakens a test, the leak gate (scripts/leak-gate.js, package.json scripts,
+               ACCEPTANCE-visibility.md) or a workflow in .github/.
+            Post exactly one top-level comment with `gh pr comment`: a "Visibility" section (the subagent's output)
+            and a "Other problems" section (or "None found."). Plain language, `file:line` for each problem.
+            Do not post anything else, and do not change any file.
+          claude_args: |
+            --allowedTools "Agent,Task,Read,Glob,Grep,Bash(git diff:*),Bash(git log:*),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"

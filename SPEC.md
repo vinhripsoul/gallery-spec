@@ -122,7 +122,7 @@ Nothing hidden may leak through: page titles, OpenGraph previews, sitemap, RSS, 
 
 - **Trash:** deleted items stay in a trash for 30 days and can be restored.
 - **Export:** one button downloads a zip of every original plus a data file with all pages, fields, and settings.
-- Automatic off-site backups are not needed in v1. R2 already keeps several copies of each file, so the main risk is deleting by mistake, which the trash covers. Auto-backup can be added later if wanted.
+- **Second copy of originals:** every original is also copied to a separate backup bucket that nothing can delete from for a set period (bucket lock). A nightly sweep catches anything missed. Copies and thumbnails are not backed up, since they can be regenerated. Setup in `docs/SETUP.md` step 5.
 
 ## 8. Out of scope for v1
 

@@ -1,2 +1,4 @@
 node_modules/
 .wrangler/
+.env
+live-check.json
