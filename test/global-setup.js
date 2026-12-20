@@ -15,8 +15,11 @@ function stop(proc) {
 }
 
 export default async function setup() {
-  try { await fetch(`http://127.0.0.1:${PORT}/`); throw new Error(`port ${PORT} is already in use: stop the old test server first`); }
-  catch (e) { if (e.message.startsWith('port ')) throw e; }
+  // Every request has a timeout: a half-dead old server can accept a connection and never answer.
+  const ping = () => fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(3000) });
+  const inUse = `port ${PORT} is already in use by an old test server. Restart the PC, or stop the process listening on ${PORT}.`;
+  try { await ping(); throw new Error(inUse); }
+  catch (e) { if (e.message === inUse || e.name === 'TimeoutError') throw new Error(inUse); }
   const state = mkdtempSync(join(tmpdir(), 'gallery-test-'));
   const proc = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--persist-to', state,
     '--var', 'OWNER_PASSWORD:test-owner-pw', '--var', 'SIGNING_SECRET:test-signing-secret',
@@ -27,7 +30,7 @@ export default async function setup() {
   proc.stderr.on('data', (d) => (log += d));
   const deadline = Date.now() + 90000;
   for (;;) {
-    try { await fetch(`http://127.0.0.1:${PORT}/`); break; } catch {}
+    try { await ping(); break; } catch {}
     if (Date.now() > deadline || proc.exitCode !== null) { stop(proc); throw new Error('wrangler dev did not start:\n' + log); }
     await new Promise((r) => setTimeout(r, 300));
   }
