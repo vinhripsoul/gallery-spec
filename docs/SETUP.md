@@ -70,18 +70,11 @@ What this does: every new original is copied to the backup bucket within seconds
 The backup doubles storage: the free 10 GB then fits about 1,000 images at 5 MB. Past that, about $0.015 per GB per month.
 
 ## 6. Live check after each deploy
-On the live site, pick one public character with at least one **public** image that you don't mind being checked. Make one **unlisted** test character with one image and a share link, and one **private** test character with a share link that has "include private" **off**. Create `live-check.json` in the project folder (git-ignored):
-```json
-{
-  "url": "https://character-gallery.<your-subdomain>.workers.dev",
-  "publicPage": "/c/<public id>",
-  "unlistedPage": "/c/<unlisted id>",
-  "unlistedShare": "/s/<share token>/c/<unlisted id>",
-  "privatePage": "/c/<private id>",
-  "privateShareNoInclude": "/s/<private share token>/c/<private id>"
-}
+Needs the site deployed once first (step 8, with `LIVE_CHECK_SKIP=1`). Then, in the project folder:
 ```
-Until this file exists, `npm run deploy` reports failure after deploying. For the very first deploy only (before any pages exist), run it as `set LIVE_CHECK_SKIP=1 && npm run deploy` in Command Prompt, then create the test pages and this file.
+node scripts/make-live-check.js https://character-gallery.<your-subdomain>.workers.dev
+```
+It asks for the owner password (typing stays hidden), makes three test characters, "Live check (public)", "(unlisted)" and "(private)", each with one grey test image and the share links the check needs, and writes `live-check.json` (git-ignored). The public one shows on your homepage. From then on every `npm run deploy` checks these pages logged out and rolls back if anything leaks.
 
 ## 7. Narrow the production token (do last)
 Steps 1 to 6 use your full login. Now switch your PC to a token that can only deploy the site.

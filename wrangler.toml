@@ -1,6 +1,9 @@
 name = "character-gallery"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
+# Live site on workers.dev. No preview URLs: they would serve unreleased versions with the real data.
+workers_dev = true
+preview_urls = false
 
 [[d1_databases]]
 binding = "DB"
