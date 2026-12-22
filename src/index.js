@@ -148,14 +148,33 @@ function makeCopy(bytes, maxW) {
 }
 
 // ---------- pages ----------
+// Museum wall look: white walls, framed art, serif labels. Plain CSS, no web fonts.
+const CSS = [
+  'img{-webkit-user-drag:none;user-select:none}',
+  'body{margin:0;background:#fff;color:#1c1c1c;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}',
+  'a{color:inherit;text-decoration:none}a:hover,a:focus-visible{text-decoration:underline}',
+  ':focus-visible{outline:2px solid #1c1c1c;outline-offset:3px}',
+  'header.site{max-width:1100px;margin:0 auto;padding:28px 24px 16px;border-bottom:1px solid #e3e3e3}',
+  'header.site a{font:600 22px/1.2 "Cormorant Garamond",Garamond,Georgia,serif;letter-spacing:.06em;text-transform:uppercase}',
+  'main{max-width:1100px;margin:0 auto;padding:24px 24px 64px}',
+  'h1,h2{font-family:"Cormorant Garamond",Garamond,Georgia,serif;font-weight:600}',
+  'h1{font-size:40px;margin:8px 0 16px}h2{font-size:26px;margin:40px 0 12px}',
+  'main>p{color:#555;font-size:13px;letter-spacing:.08em;text-transform:uppercase}',
+  'ul.grid,ul.gallery{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:32px 40px}',
+  'ul.grid img,ul.gallery img{display:block;width:100%;aspect-ratio:4/5;object-fit:cover;background:#f3f1ee;border:10px solid #fff;outline:1px solid #ddd;box-sizing:border-box}',
+  'ul.grid span{display:block;margin-top:10px;font:italic 20px/1.3 "Cormorant Garamond",Garamond,Georgia,serif}',
+  'ul.gallery li>a[download]{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#555}',
+  'ul.relationships{padding-left:18px}',
+  'main nav{display:flex;justify-content:space-between;gap:16px;margin-top:48px;padding-top:16px;border-top:1px solid #e3e3e3;font-size:13px;letter-spacing:.08em;text-transform:uppercase}',
+].join('');
 function page({ title, body, noindex, og = {} }) {
   const robots = noindex ? '<meta name="robots" content="noindex">' : '';
   const ogTags = Object.entries(og).filter(([, v]) => v).map(([k, v]) => `<meta property="og:${k}" content="${esc(v)}">`).join('');
   const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' };
   if (noindex) headers['x-robots-tag'] = 'noindex';
   return new Response(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>${robots}${ogTags}` +
-    `<style>img{-webkit-user-drag:none;user-select:none}</style></head>` +
-    `<body oncontextmenu="return false">${body}</body></html>`, { headers });
+    `<meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head>` +
+    `<body oncontextmenu="return false"><header class="site"><a href="/">The Collection</a></header><main>${body}</main></body></html>`, { headers });
 }
 const FALLBACK = '/static/fallback-cover.svg';
 const pathFor = (it) => `/${{ folder: 'f', character: 'c', outfit: 'o' }[it.kind]}/${it.id}`;
