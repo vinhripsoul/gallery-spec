@@ -9,6 +9,13 @@ Spec is SPEC.md. Where this file and the spec differ, the spec wins.
 - Deploy: `npm run deploy`. Ask first. Runs leak gate and tests first, then a live check that rolls back on failure.
 - CI and setup: `.github/workflows/`, `docs/SETUP.md`.
 
+## Working modes
+- **Experiments:** throwaway work on a branch whose name starts with `try/`. No spec or tests needed. Never merged without being redone properly.
+- **Small changes:** a written goal, run the existing tests, show me the change.
+- **Protected areas:** anything touching visibility, login, uploads, stored originals or the database layout. Needs an approved spec in `specs/` and failing tests before any code.
+
+When I correct the same thing twice, propose a rule or a test so it cannot happen a third time.
+
 ## Rules
 - Store originals byte-for-byte. Resize and watermark only into copies.
 - Visitors get the display-size copy only. The original goes to the owner, or to a share link with download on.
