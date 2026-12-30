@@ -1,6 +1,6 @@
 # Login and sessions
 
-Status: **draft, waiting for approval.** `(Q1)` marks a guess; the questions are at the end.
+Status: **approved 30 Dec 2026 as written**, with every guess accepted. `(Q1)` marks a guess; the questions are at the end.
 
 ## Why
 
