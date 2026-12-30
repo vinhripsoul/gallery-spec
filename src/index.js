@@ -268,6 +268,19 @@ async function listingPage(env, world, title, items) {
 }
 
 // ---------- owner API ----------
+// A link request must be fully understood or it is refused: guessing could open more than the owner meant.
+const LINK_SWITCHES = ['include_private', 'download', 'watermark'];
+const LINK_FIELDS = ['item_id', 'label', 'expires_at', ...LINK_SWITCHES];
+function linkInputError(body) {
+  const unknown = Object.keys(body).filter((k) => !LINK_FIELDS.includes(k));
+  if (unknown.length) return `unknown option: ${unknown.join(', ')}`;
+  if (typeof body.item_id !== 'string' || !body.item_id) return 'item_id is required';
+  if (body.label != null && typeof body.label !== 'string') return 'label must be text';
+  for (const k of LINK_SWITCHES) if (body[k] !== undefined && typeof body[k] !== 'boolean') return `${k} must be true or false`;
+  if (body.expires_at !== undefined && !(Number.isSafeInteger(body.expires_at) && body.expires_at > 0)) return 'expires_at must be a time in milliseconds';
+  return null;
+}
+
 async function ownerApi(req, env, url, parts) {
   const body = req.headers.get('content-type')?.startsWith('application/json') ? await req.json().catch(() => ({})) : {};
   const [, , res, id, action] = parts;
@@ -318,6 +331,9 @@ async function ownerApi(req, env, url, parts) {
     return json({ ok: true });
   }
   if (res === 'links' && req.method === 'POST' && !id) {
+    const error = linkInputError(body);
+    if (error) return json({ error }, 400);
+    if (!(await env.DB.prepare('SELECT 1 FROM items WHERE owner_id = ? AND id = ?').bind(OWNER, body.item_id).first())) return json({ error: 'item not found' }, 400);
     const token = rid();
     await env.DB.prepare('INSERT INTO links (id, owner_id, token, item_id, label, include_private, download, watermark, expires_at) VALUES (?,?,?,?,?,?,?,?,?)')
       .bind(rid(), OWNER, token, body.item_id, body.label ?? null, +!!body.include_private, +!!body.download, +!!body.watermark, body.expires_at ?? null).run();
