@@ -115,7 +115,7 @@ describe('Share links: wrong case', () => {
   });
 
   test('W10. A link to a missing or unknown item is refused.', async () => {
-    for (const body of [{}, { item_id: null }, { item_id: '' }, { item_id: {} }, { item_id: uid('nope') }]) await expectRefused(body);
+    for (const body of [null, [], 'text', {}, { item_id: null }, { item_id: '' }, { item_id: {} }, { item_id: uid('nope') }]) await expectRefused(body);
   });
 
   test('W11. A link with an option that is not built, such as a password, is refused.', async () => {

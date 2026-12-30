@@ -272,6 +272,7 @@ async function listingPage(env, world, title, items) {
 const LINK_SWITCHES = ['include_private', 'download', 'watermark'];
 const LINK_FIELDS = ['item_id', 'label', 'expires_at', ...LINK_SWITCHES];
 function linkInputError(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'link options are required';
   const unknown = Object.keys(body).filter((k) => !LINK_FIELDS.includes(k));
   if (unknown.length) return `unknown option: ${unknown.join(', ')}`;
   if (typeof body.item_id !== 'string' || !body.item_id) return 'item_id is required';
