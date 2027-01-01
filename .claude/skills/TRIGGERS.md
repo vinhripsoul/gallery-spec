@@ -40,7 +40,7 @@ Gets the current gallery code onto the production site.
 
 ## fixing-bugs
 
-Finds and fixes something in the gallery that behaves differently from how it should. Not written yet.
+Finds and fixes something in the gallery that behaves differently from how it should.
 
 **Should load**
 1. "Fix the bug where next skips a character"
