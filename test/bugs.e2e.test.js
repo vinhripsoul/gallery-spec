@@ -1,7 +1,7 @@
 // Regression tests for bugs. Visibility statements live in visibility.e2e.test.js, so the leak gate can match them one to one.
 import { test, expect } from 'vitest';
 import app from '../src/index.js';
-import { BASE, login, folder, character, image, shareLink, update, get, imgSrcs, png } from './helpers.js';
+import { BASE, login, folder, character, image, shareLink, update, get, imgSrcs, ogImage, png } from './helpers.js';
 
 // The app with a made-up database and bucket, for states the real API no longer lets anyone create.
 function fakeEnv(items = []) {
@@ -25,6 +25,11 @@ test('an item whose parent folder is missing is private, even when set to public
   expect((await ask(env, '/c/fine')).status).toBe(200);
   expect((await ask(env, '/c/lost')).status).toBe(404);
   for (const path of ['/', '/sitemap.xml', '/rss.xml', '/search?q=lost']) expect(await (await ask(env, path)).text(), path).not.toMatch(/lost/i);
+});
+
+test('items filed inside each other in a loop are private', async () => {
+  const env = fakeEnv([row({ id: 'a', title: 'A', kind: 'folder', parent_id: 'b' }), row({ id: 'b', title: 'B', kind: 'folder', parent_id: 'a' })]);
+  expect((await ask(env, '/f/a')).status).toBe(404);
 });
 
 test('nothing can be filed under a parent that does not exist', async () => {
@@ -65,6 +70,8 @@ test('a share link with watermark on has watermarked thumbnails too, in gallerie
   }
   expect(Buffer.compare(await thumb(plain, `/c/${c.id}`), before)).toBe(0);
   expect((await get(`/i/${im.id}/watermarked-thumb`)).status).toBe(404);
+  // The picture in link previews is the watermarked copy as well.
+  expect(ogImage((await get(`/s/${marked}/c/${c.id}`)).text)).toContain(`/i/${im.id}/watermarked?`);
 });
 
 test('an upload that is not a readable image is refused and leaves no file behind', async () => {
