@@ -417,11 +417,15 @@ async function loginRoutes(req, env, path, session, now) {
 }
 
 // ---------- router ----------
+// On every answer: no guessing file types, no showing the site inside another one, no passing share-link addresses to other sites.
+// Not "no-referrer": with that, browsers hide where the login form came from.
+const SAFETY_HEADERS = { 'x-content-type-options': 'nosniff', 'content-security-policy': "frame-ancestors 'none'", 'referrer-policy': 'same-origin' };
 export default {
   async fetch(req, env) {
     await ensureSchema(env);
     const session = await currentSession(req, env, clock(req, env));
     const res = await route(req, env, session);
+    for (const [k, v] of Object.entries(SAFETY_HEADERS)) res.headers.set(k, v);
     if (session?.renewCookie && !res.headers.has('set-cookie')) {
       res.headers.set('set-cookie', session.renewCookie);
       res.headers.set('cache-control', 'private, no-store'); // a cache must never hand the owner's cookie to someone else
