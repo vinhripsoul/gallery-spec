@@ -81,7 +81,7 @@ Each folder or character has a **Share** panel. The owner can make any number of
 - **Watermark** on/off
 - **Expiry date**
 - **Include private items**, e.g. WIPs or a hidden outfit
-- **Download allowed** (off by default)
+- **Download allowed** (off by default). Can't be combined with watermark, because a download gives the clean original.
 - **Password**
 - **View count**
 
