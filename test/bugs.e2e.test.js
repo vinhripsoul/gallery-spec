@@ -37,3 +37,15 @@ test('nothing can be filed under a parent that does not exist', async () => {
   expect(await asOwner('PATCH', `/api/items/${c.id}`, { parent_id: f.id })).toBe(200);
   expect(await asOwner('PATCH', `/api/items/${c.id}`, { parent_id: null })).toBe(200);
 });
+
+test('every answer tells browsers not to guess file types, not to be framed, and not to pass its address on', async () => {
+  const c = await character({ visibility: 'public' });
+  const im = await image({ parent: c.id, visibility: 'public' });
+  for (const path of ['/', '/login', `/c/${c.id}`, '/c/made-up', '/sitemap.xml', '/static/fallback-cover.svg', '/api/items/x', `/i/${im.id}/display`]) {
+    const { headers } = await get(path);
+    expect(headers.get('x-content-type-options'), path).toBe('nosniff');
+    expect(headers.get('content-security-policy'), path).toBe("frame-ancestors 'none'");
+    // "same-origin", not "no-referrer": with that, browsers hide where the login form came from.
+    expect(headers.get('referrer-policy'), path).toBe('same-origin');
+  }
+});
