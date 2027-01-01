@@ -52,14 +52,19 @@ describe('Share links: normal case', () => {
     const c = await character({ visibility: 'private' });
     const img = await image({ parent: c.id, visibility: 'private' });
     const expires_at = now() + 5 * MIN;
-    const fresh = await reset(await shareLink(c.id, { include_private: true, download: true, watermark: true, expires_at }));
-    const res = await get(via(fresh, pageOf(c)));
-    expect(res.status).toBe(200);
-    const got = variants(res.text, img);
-    expect(got.original).toBeTruthy();
-    expect(got.watermarked).toBeTruthy();
-    expect(got.display).toBeUndefined();
-    await expectNotFound(await get(via(fresh, pageOf(c)), { at: expires_at }));
+    // One link per option: a link can't have both downloads and watermark.
+    for (const option of ['download', 'watermark']) {
+      const fresh = await reset(await shareLink(c.id, { include_private: true, [option]: true, expires_at }));
+      const res = await get(via(fresh, pageOf(c)));
+      expect(res.status).toBe(200);
+      const got = variants(res.text, img);
+      if (option === 'download') expect(got.original).toBeTruthy();
+      else {
+        expect(got.watermarked).toBeTruthy();
+        expect(got.display).toBeUndefined();
+      }
+      await expectNotFound(await get(via(fresh, pageOf(c)), { at: expires_at }));
+    }
   });
 });
 
@@ -74,11 +79,14 @@ describe('Share links: wrong case', () => {
   test('W3. A revoked link stops its original and watermarked addresses too.', async () => {
     const c = await character({ visibility: 'unlisted' });
     const img = await image({ parent: c.id, visibility: 'unlisted' });
-    const t = await shareLink(c.id, { download: true, watermark: true });
-    const { original, watermarked } = variants((await get(via(t, pageOf(c)))).text, img);
-    for (const u of [original, watermarked]) expect((await get(u)).status).toBe(200);
-    await revoke(t);
-    for (const u of [original, watermarked]) await expectNotFound(await get(u));
+    // One link per option: a link can't have both downloads and watermark.
+    for (const [option, variant] of [['download', 'original'], ['watermark', 'watermarked']]) {
+      const t = await shareLink(c.id, { [option]: true });
+      const u = variants((await get(via(t, pageOf(c)))).text, img)[variant];
+      expect((await get(u)).status).toBe(200);
+      await revoke(t);
+      await expectNotFound(await get(u));
+    }
   });
 
   test('W6. Someone who is not logged in cannot make, revoke or reset a link.', async () => {
