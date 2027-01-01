@@ -56,10 +56,11 @@ function ancestry(world, id) {
   return chain;
 }
 
-// THE visibility function. Strictest of the item and every ancestor.
+// THE visibility function. Strictest of the item and every ancestor. A chain that doesn't end at the top (missing parent, loop) is private.
 export function effectiveVisibility(world, id) {
   const chain = ancestry(world, id);
   if (!chain.length) return null;
+  if (chain.at(-1).parent_id !== null) return 'private';
   return chain.reduce((v, it) => (RANK[it.visibility] > RANK[v] ? it.visibility : v), 'public');
 }
 
@@ -280,10 +281,11 @@ async function listingPage(env, world, title, items) {
 async function ownerApi(req, env, url, parts) {
   const body = req.headers.get('content-type')?.startsWith('application/json') ? await req.json().catch(() => ({})) : {};
   const [, , res, id, action] = parts;
+  const parentOk = async (pid) => pid == null || !!(await env.DB.prepare('SELECT 1 FROM items WHERE owner_id = ? AND id = ?').bind(OWNER, pid).first());
   const vis = (v) => (v === undefined ? 'unlisted' : LEVELS.includes(v) ? v : null);
   if (res === 'items' && req.method === 'POST' && !id) {
     const v = vis(body.visibility);
-    if (!v || !['folder', 'character', 'outfit'].includes(body.kind)) return json({ error: 'bad input' }, 400);
+    if (!v || !['folder', 'character', 'outfit'].includes(body.kind) || !(await parentOk(body.parent_id))) return json({ error: 'bad input' }, 400);
     const newId = rid();
     await env.DB.prepare('INSERT INTO items (id, owner_id, kind, parent_id, title, visibility, tags, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .bind(newId, OWNER, body.kind, body.parent_id ?? null, body.title, v, JSON.stringify(body.tags || []), Date.now()).run();
@@ -300,6 +302,7 @@ async function ownerApi(req, env, url, parts) {
       if (k === 'visibility' && !LEVELS.includes(body[k])) return json({ error: 'bad visibility' }, 400);
       sets.push(`${k} = ?`); vals.push(k === 'tags' ? JSON.stringify(body[k]) : body[k]);
     }
+    if (!(await parentOk(body.parent_id))) return json({ error: 'no such parent' }, 400);
     if (body.parent_id) {
       const world = await loadWorld(env);
       if (ancestry(world, body.parent_id).some((a) => a.id === id)) return json({ error: 'cycle' }, 400);
@@ -310,7 +313,7 @@ async function ownerApi(req, env, url, parts) {
   if (res === 'images' && req.method === 'POST') {
     const v = vis(url.searchParams.get('visibility') ?? undefined);
     const parent = url.searchParams.get('parent_id');
-    if (!v || !parent) return json({ error: 'bad input' }, 400);
+    if (!v || !parent || !(await parentOk(parent))) return json({ error: 'bad input' }, 400);
     const bytes = new Uint8Array(await req.arrayBuffer());
     const ct = req.headers.get('content-type') || 'application/octet-stream';
     const newId = rid();
