@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release a new version of the character gallery. Use when the user says release, ship, deploy, push live, or put out a new version.
+description: Use when the user wants the current gallery code live on the production site, including the first deploy, whether they say release, deploy, ship, push live or put out a new version, or ask to run `npm run deploy`. Not for PR previews, merging or pushing a branch, rollbacks, deploy setup or debugging, or making a character public.
 ---
 
 # Release
