@@ -1,13 +1,13 @@
 // Regression tests for bugs. Visibility statements live in visibility.e2e.test.js, so the leak gate can match them one to one.
 import { test, expect } from 'vitest';
 import app from '../src/index.js';
-import { BASE, login, folder, character, image, shareLink, update, get, imgSrcs, ogImage, png } from './helpers.js';
+import { BASE, login, folder, character, image, shareLink, update, get, imgSrcs, hrefs, ogImage, png } from './helpers.js';
 
 // The app with a made-up database and bucket, for states the real API no longer lets anyone create.
-function fakeEnv(items = []) {
+function fakeEnv(items = [], link = null) {
   const saved = [];
   const rows = (sql) => (/FROM items/.test(sql) ? items : []);
-  const first = (sql) => (/FROM sessions/.test(sql) ? { last_used_at: Date.now() } : /FROM items/.test(sql) ? { id: 'x' } : null);
+  const first = (sql) => (/FROM sessions/.test(sql) ? { last_used_at: Date.now() } : /FROM items/.test(sql) ? { id: 'x' } : /FROM links/.test(sql) ? link : null);
   const prepare = (sql) => ({ sql, bind() { return this; }, run: async () => ({}), first: async () => first(sql) });
   return {
     saved, SIGNING_SECRET: 'test', DB: { prepare, batch: async (list) => list.map((s) => ({ results: rows(s.sql) })) },
@@ -82,4 +82,23 @@ test('an upload that is not a readable image is refused and leaves no file behin
   const c = await character();
   expect(await asOwner('POST', `/api/images?parent_id=${c.id}`, 'not an image', 'image/png')).toBe(400);
   expect((await image({ parent: c.id })).id).toBeTruthy();
+});
+
+test('a share link cannot have both watermark and download', async () => {
+  const c = await character();
+  expect(await asOwner('POST', '/api/links', { item_id: c.id, watermark: true, download: true })).toBe(400);
+  expect(await asOwner('POST', '/api/links', { item_id: c.id, watermark: true, download: false })).toBe(200);
+  expect(await asOwner('POST', '/api/links', { item_id: c.id, watermark: false, download: true })).toBe(200);
+});
+
+test('a link stored earlier with both watermark and download no longer gives out the original', async () => {
+  const link = { id: 'l', token: 't', item_id: 'c', include_private: 0, download: 1, watermark: 0, expires_at: null, revoked: 0 };
+  const env = fakeEnv([row({ id: 'c', title: 'C', visibility: 'unlisted' }), row({ id: 'i', title: 'I', kind: 'image', parent_id: 'c', content_type: 'image/png' })], link);
+  env.BUCKET.get = async () => ({ body: 'file', httpEtag: '"e"' });
+  const original = async () => hrefs(await (await ask(env, '/s/t/c/c')).text()).find((u) => u.includes('/original'));
+  const address = await original();
+  expect((await ask(env, address)).status).toBe(200);
+  link.watermark = 1;
+  expect(await original()).toBeUndefined();
+  expect((await ask(env, address)).status).toBe(404);
 });

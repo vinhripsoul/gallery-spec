@@ -65,6 +65,8 @@ export function effectiveVisibility(world, id) {
   return chain.reduce((v, it) => (RANK[it.visibility] > RANK[v] ? it.visibility : v), 'public');
 }
 
+// Downloads give out the clean original, so a watermarked link never allows them, whatever is stored.
+const linkDownloads = (link) => !!link.download && !link.watermark;
 const linkLive = (link, t) => link && !link.revoked && !(link.expires_at && t >= link.expires_at);
 
 // Can this viewer see this item? Every page, listing, count and image goes through here.
@@ -106,7 +108,7 @@ async function serveImage(req, env, url, world, viewerOwner, id, variant) {
       // Re-check the link and the item's current visibility on every fetch.
       const link = await loadLink(env, 'id', scope);
       if (!link || !canSee(world, { kind: 'link', link, now }, id)) return notFound();
-      if (variant === 'original' && !link.download) return notFound();
+      if (variant === 'original' && !linkDownloads(link)) return notFound();
     }
     signed = true;
   } else if (!viewerOwner) {
@@ -224,7 +226,7 @@ async function gallery(env, world, viewer, parentId) {
   for (const im of imgs) {
     const display = await imageUrl(env, world, viewer, im, 'display');
     const thumb = await imageUrl(env, world, viewer, im, 'thumb');
-    const dl = viewer.kind === 'owner' || (viewer.kind === 'link' && viewer.link.download)
+    const dl = viewer.kind === 'owner' || (viewer.kind === 'link' && linkDownloads(viewer.link))
       ? ` <a href="${esc(await imageUrl(env, world, viewer, im, 'original'))}" download>download</a>` : '';
     parts.push(`<li><a href="${esc(display)}"><img src="${esc(thumb)}" alt="${esc(im.title)}"></a>${dl}</li>`);
   }
@@ -289,6 +291,7 @@ function linkInputError(body) {
   if (typeof body.item_id !== 'string' || !body.item_id) return 'item_id is required';
   if (body.label != null && typeof body.label !== 'string') return 'label must be text';
   for (const k of LINK_SWITCHES) if (body[k] !== undefined && typeof body[k] !== 'boolean') return `${k} must be true or false`;
+  if (body.watermark && body.download) return 'a link can have watermark or download, not both';
   if (body.expires_at !== undefined && !(Number.isSafeInteger(body.expires_at) && body.expires_at > 0)) return 'expires_at must be a time in milliseconds';
   return null;
 }
