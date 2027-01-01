@@ -80,7 +80,7 @@ function canSee(world, viewer, id) {
 
 // ---------- image URLs ----------
 async function imageUrl(env, world, viewer, img, variant) {
-  if (viewer.kind === 'link' && variant === 'display' && viewer.link.watermark) variant = 'watermarked';
+  if (viewer.kind === 'link' && viewer.link.watermark) variant = { display: 'watermarked', thumb: 'watermarked-thumb' }[variant] ?? variant;
   const plainOk = (variant === 'display' || variant === 'thumb') && effectiveVisibility(world, img.id) === 'public';
   if (plainOk) return `/i/${img.id}/${variant}`;
   const scope = viewer.kind === 'owner' ? 'o' : viewer.link.id;
@@ -91,7 +91,7 @@ async function imageUrl(env, world, viewer, img, variant) {
 
 async function serveImage(req, env, url, world, viewerOwner, id, variant) {
   const img = world.byId.get(id);
-  if (!img || img.kind !== 'image' || !['display', 'thumb', 'original', 'watermarked'].includes(variant)) return notFound();
+  if (!img || img.kind !== 'image' || !['display', 'thumb', 'original', 'watermarked', 'watermarked-thumb'].includes(variant)) return notFound();
   const now = clock(req, env);
   const q = url.searchParams;
   let signed = false;
@@ -112,7 +112,7 @@ async function serveImage(req, env, url, world, viewerOwner, id, variant) {
     if (variant !== 'display' && variant !== 'thumb') return notFound();
     if (!canSee(world, { kind: 'visitor' }, id)) return notFound();
   }
-  const obj = variant === 'watermarked' ? await watermarked(env, id) : await env.BUCKET.get(`${variant}/${id}`);
+  const obj = variant.startsWith('watermarked') ? await watermarked(env, id, variant) : await env.BUCKET.get(`${variant}/${id}`);
   if (!obj) return notFound();
   const etag = obj.httpEtag;
   const isPublic = !signed && !viewerOwner;
@@ -128,13 +128,13 @@ async function serveImage(req, env, url, world, viewerOwner, id, variant) {
 }
 const extFor = (ct) => ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' })[ct] || '';
 
-async function watermarked(env, id) {
-  const key = `watermarked/${id}`;
+async function watermarked(env, id, variant) {
+  const key = `${variant}/${id}`;
   const cached = await env.BUCKET.get(key);
   if (cached) return cached;
-  const display = await env.BUCKET.get(`display/${id}`);
-  if (!display) return null;
-  const img = PhotonImage.new_from_byteslice(new Uint8Array(await display.arrayBuffer()));
+  const plain = await env.BUCKET.get(`${variant === 'watermarked' ? 'display' : 'thumb'}/${id}`);
+  if (!plain) return null;
+  const img = PhotonImage.new_from_byteslice(new Uint8Array(await plain.arrayBuffer()));
   const text = env.WATERMARK_TEXT || 'character gallery';
   const w = img.get_width(), h = img.get_height(), size = Math.max(14, Math.round(w / 20));
   for (let y = 0; y < h; y += size * 4) for (let x = (y / (size * 4)) % 2 ? -size * 3 : 0; x < w; x += size * text.length) draw_text(img, text, x, y, size);
