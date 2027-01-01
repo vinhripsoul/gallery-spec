@@ -31,3 +31,10 @@ test('deleting folders and touching the backup bucket are blocked in PowerShell 
     expect(covered('deny', 'PowerShell', cmd), cmd).toBe(true);
   }
 });
+
+test('local password files stay out of git and out of reach', () => {
+  for (const file of ['.env', '.env.local', '.dev.vars', '.dev.vars.production', 'backup/.dev.vars']) {
+    expect(spawnSync('git', ['check-ignore', '-q', file]).status, `${file} ignored by git`).toBe(0);
+  }
+  for (const rule of ['Read(./.dev.vars*)', 'Read(./**/.dev.vars*)']) expect(settings.permissions.deny).toContain(rule);
+});
