@@ -17,6 +17,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, token TEXT UNIQUE NOT NULL, item_id TEXT NOT NULL,
     label TEXT, include_private INTEGER NOT NULL DEFAULT 0, download INTEGER NOT NULL DEFAULT 0, watermark INTEGER NOT NULL DEFAULT 0,
     expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS login_tries (who TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tries INTEGER NOT NULL, until INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL)`,
 ];
 let schemaReady;
@@ -31,7 +32,7 @@ async function hmac(env, msg) {
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SIGNING_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
-const safeEqual = (a, b) => a.length === b.length && [...a].reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
+const safeEqual = (a, b) => a.length === b.length && a.split('').reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
 const clock = (req, env) => (env.ALLOW_TEST_CLOCK === '1' && req.headers.get('x-test-now')) ? Number(req.headers.get('x-test-now')) : Date.now();
 const json = (data, status = 200) => Response.json(data, { status });
 const NOT_FOUND_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>';
@@ -56,10 +57,11 @@ function ancestry(world, id) {
   return chain;
 }
 
-// THE visibility function. Strictest of the item and every ancestor.
+// THE visibility function. Strictest of the item and every ancestor. A chain that doesn't end at the top (missing parent, loop) is private.
 export function effectiveVisibility(world, id) {
   const chain = ancestry(world, id);
   if (!chain.length) return null;
+  if (chain.at(-1).parent_id !== null) return 'private';
   return chain.reduce((v, it) => (RANK[it.visibility] > RANK[v] ? it.visibility : v), 'public');
 }
 
@@ -79,7 +81,7 @@ function canSee(world, viewer, id) {
 
 // ---------- image URLs ----------
 async function imageUrl(env, world, viewer, img, variant) {
-  if (viewer.kind === 'link' && variant === 'display' && viewer.link.watermark) variant = 'watermarked';
+  if (viewer.kind === 'link' && viewer.link.watermark) variant = { display: 'watermarked', thumb: 'watermarked-thumb' }[variant] ?? variant;
   const plainOk = (variant === 'display' || variant === 'thumb') && effectiveVisibility(world, img.id) === 'public';
   if (plainOk) return `/i/${img.id}/${variant}`;
   const scope = viewer.kind === 'owner' ? 'o' : viewer.link.id;
@@ -90,7 +92,7 @@ async function imageUrl(env, world, viewer, img, variant) {
 
 async function serveImage(req, env, url, world, viewerOwner, id, variant) {
   const img = world.byId.get(id);
-  if (!img || img.kind !== 'image' || !['display', 'thumb', 'original', 'watermarked'].includes(variant)) return notFound();
+  if (!img || img.kind !== 'image' || !['display', 'thumb', 'original', 'watermarked', 'watermarked-thumb'].includes(variant)) return notFound();
   const now = clock(req, env);
   const q = url.searchParams;
   let signed = false;
@@ -111,7 +113,7 @@ async function serveImage(req, env, url, world, viewerOwner, id, variant) {
     if (variant !== 'display' && variant !== 'thumb') return notFound();
     if (!canSee(world, { kind: 'visitor' }, id)) return notFound();
   }
-  const obj = variant === 'watermarked' ? await watermarked(env, id) : await env.BUCKET.get(`${variant}/${id}`);
+  const obj = variant.startsWith('watermarked') ? await watermarked(env, id, variant) : await env.BUCKET.get(`${variant}/${id}`);
   if (!obj) return notFound();
   const etag = obj.httpEtag;
   const isPublic = !signed && !viewerOwner;
@@ -127,13 +129,13 @@ async function serveImage(req, env, url, world, viewerOwner, id, variant) {
 }
 const extFor = (ct) => ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' })[ct] || '';
 
-async function watermarked(env, id) {
-  const key = `watermarked/${id}`;
+async function watermarked(env, id, variant) {
+  const key = `${variant}/${id}`;
   const cached = await env.BUCKET.get(key);
   if (cached) return cached;
-  const display = await env.BUCKET.get(`display/${id}`);
-  if (!display) return null;
-  const img = PhotonImage.new_from_byteslice(new Uint8Array(await display.arrayBuffer()));
+  const plain = await env.BUCKET.get(`${variant === 'watermarked' ? 'display' : 'thumb'}/${id}`);
+  if (!plain) return null;
+  const img = PhotonImage.new_from_byteslice(new Uint8Array(await plain.arrayBuffer()));
   const text = env.WATERMARK_TEXT || 'character gallery';
   const w = img.get_width(), h = img.get_height(), size = Math.max(14, Math.round(w / 20));
   for (let y = 0; y < h; y += size * 4) for (let x = (y / (size * 4)) % 2 ? -size * 3 : 0; x < w; x += size * text.length) draw_text(img, text, x, y, size);
@@ -277,13 +279,28 @@ async function listingPage(env, world, title, items) {
 }
 
 // ---------- owner API ----------
+// A link request must be fully understood or it is refused: guessing could open more than the owner meant.
+const LINK_SWITCHES = ['include_private', 'download', 'watermark'];
+const LINK_FIELDS = ['item_id', 'label', 'expires_at', ...LINK_SWITCHES];
+function linkInputError(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'link options are required';
+  const unknown = Object.keys(body).filter((k) => !LINK_FIELDS.includes(k));
+  if (unknown.length) return `unknown option: ${unknown.join(', ')}`;
+  if (typeof body.item_id !== 'string' || !body.item_id) return 'item_id is required';
+  if (body.label != null && typeof body.label !== 'string') return 'label must be text';
+  for (const k of LINK_SWITCHES) if (body[k] !== undefined && typeof body[k] !== 'boolean') return `${k} must be true or false`;
+  if (body.expires_at !== undefined && !(Number.isSafeInteger(body.expires_at) && body.expires_at > 0)) return 'expires_at must be a time in milliseconds';
+  return null;
+}
+
 async function ownerApi(req, env, url, parts) {
   const body = req.headers.get('content-type')?.startsWith('application/json') ? await req.json().catch(() => ({})) : {};
   const [, , res, id, action] = parts;
+  const parentOk = async (pid) => pid == null || !!(await env.DB.prepare('SELECT 1 FROM items WHERE owner_id = ? AND id = ?').bind(OWNER, pid).first());
   const vis = (v) => (v === undefined ? 'unlisted' : LEVELS.includes(v) ? v : null);
   if (res === 'items' && req.method === 'POST' && !id) {
     const v = vis(body.visibility);
-    if (!v || !['folder', 'character', 'outfit'].includes(body.kind)) return json({ error: 'bad input' }, 400);
+    if (!v || !['folder', 'character', 'outfit'].includes(body.kind) || !(await parentOk(body.parent_id))) return json({ error: 'bad input' }, 400);
     const newId = rid();
     await env.DB.prepare('INSERT INTO items (id, owner_id, kind, parent_id, title, visibility, tags, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .bind(newId, OWNER, body.kind, body.parent_id ?? null, body.title, v, JSON.stringify(body.tags || []), Date.now()).run();
@@ -300,6 +317,7 @@ async function ownerApi(req, env, url, parts) {
       if (k === 'visibility' && !LEVELS.includes(body[k])) return json({ error: 'bad visibility' }, 400);
       sets.push(`${k} = ?`); vals.push(k === 'tags' ? JSON.stringify(body[k]) : body[k]);
     }
+    if (!(await parentOk(body.parent_id))) return json({ error: 'no such parent' }, 400);
     if (body.parent_id) {
       const world = await loadWorld(env);
       if (ancestry(world, body.parent_id).some((a) => a.id === id)) return json({ error: 'cycle' }, 400);
@@ -310,13 +328,16 @@ async function ownerApi(req, env, url, parts) {
   if (res === 'images' && req.method === 'POST') {
     const v = vis(url.searchParams.get('visibility') ?? undefined);
     const parent = url.searchParams.get('parent_id');
-    if (!v || !parent) return json({ error: 'bad input' }, 400);
+    if (!v || !parent || !(await parentOk(parent))) return json({ error: 'bad input' }, 400);
     const bytes = new Uint8Array(await req.arrayBuffer());
     const ct = req.headers.get('content-type') || 'application/octet-stream';
+    // Copies first: a file that can't be read as an image is refused before anything is stored.
+    let display, thumb;
+    try { display = makeCopy(bytes, DISPLAY_W); thumb = makeCopy(bytes, THUMB_W); } catch { return json({ error: 'not a readable image' }, 400); }
     const newId = rid();
     await env.BUCKET.put(`original/${newId}`, bytes, { httpMetadata: { contentType: ct } }); // byte-for-byte
-    await env.BUCKET.put(`display/${newId}`, makeCopy(bytes, DISPLAY_W), { httpMetadata: { contentType: 'image/webp' } });
-    await env.BUCKET.put(`thumb/${newId}`, makeCopy(bytes, THUMB_W), { httpMetadata: { contentType: 'image/webp' } });
+    await env.BUCKET.put(`display/${newId}`, display, { httpMetadata: { contentType: 'image/webp' } });
+    await env.BUCKET.put(`thumb/${newId}`, thumb, { httpMetadata: { contentType: 'image/webp' } });
     await env.DB.prepare('INSERT INTO items (id, owner_id, kind, parent_id, title, visibility, content_type, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .bind(newId, OWNER, 'image', parent, url.searchParams.get('title') || '', v, ct, Date.now()).run();
     return json({ id: newId });
@@ -327,6 +348,9 @@ async function ownerApi(req, env, url, parts) {
     return json({ ok: true });
   }
   if (res === 'links' && req.method === 'POST' && !id) {
+    const error = linkInputError(body);
+    if (error) return json({ error }, 400);
+    if (!(await env.DB.prepare('SELECT 1 FROM items WHERE owner_id = ? AND id = ?').bind(OWNER, body.item_id).first())) return json({ error: 'item not found' }, 400);
     const token = rid();
     await env.DB.prepare('INSERT INTO links (id, owner_id, token, item_id, label, include_private, download, watermark, expires_at) VALUES (?,?,?,?,?,?,?,?,?)')
       .bind(rid(), OWNER, token, body.item_id, body.label ?? null, +!!body.include_private, +!!body.download, +!!body.watermark, body.expires_at ?? null).run();
@@ -343,6 +367,40 @@ async function ownerApi(req, env, url, parts) {
     return json({ token });
   }
   return json({ error: 'not found' }, 404);
+}
+
+// ---------- password guessing limit ----------
+const MAX_TRIES = 5, TRIES_WINDOW_MS = 15 * 60_000;
+
+// Who is trying: the network address Cloudflare saw (it overwrites anything a visitor sends), stored scrambled.
+// One home IPv6 network can use endless addresses, so only its network part (first four groups) counts.
+function whoIsTrying(req, env) {
+  const ip = req.headers.get('cf-connecting-ip') || 'unknown';
+  if (!ip.includes(':')) return hmac(env, `login-try|${ip}`);
+  const [head, tail] = ip.toLowerCase().split('::');
+  const groups = head ? head.split(':') : [];
+  const rest = tail ? tail.split(':') : [];
+  if (tail !== undefined) groups.push(...Array(Math.max(0, 8 - groups.length - rest.length)).fill('0'), ...rest);
+  return hmac(env, `login-try|${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}`);
+}
+
+// Checks a password. Each try is counted before the password is looked at, so guesses sent all at once can't slip past.
+// Returns { ok } or, when this address has used up its tries, { ok: false, waitS }.
+async function checkPassword(req, env, password, now) {
+  const who = await whoIsTrying(req, env);
+  const refused = (r) => ({ ok: false, waitS: Math.ceil((r.until - now) / 1000) });
+  // Already refused: answer without writing, so a flood of tries can't eat the database's daily writes.
+  const seen = await env.DB.prepare('SELECT tries, until FROM login_tries WHERE owner_id = ? AND who = ? AND until > ?').bind(OWNER, who, now).first();
+  if (seen?.tries >= MAX_TRIES) return refused(seen);
+  const [, { results: [row] }] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM login_tries WHERE owner_id = ? AND until <= ?').bind(OWNER, now),
+    env.DB.prepare(`INSERT INTO login_tries (who, owner_id, tries, until) VALUES (?,?,1,?)
+      ON CONFLICT (who) DO UPDATE SET tries = tries + 1 RETURNING tries, until`).bind(who, OWNER, now + TRIES_WINDOW_MS),
+  ]);
+  if (row.tries > MAX_TRIES) return refused(row);
+  const ok = !!env.OWNER_PASSWORD && typeof password === 'string' && safeEqual(password, env.OWNER_PASSWORD);
+  if (ok) await env.DB.prepare('DELETE FROM login_tries WHERE owner_id = ? AND who = ?').bind(OWNER, who).run();
+  return { ok };
 }
 
 // ---------- login ----------
@@ -363,20 +421,22 @@ async function currentSession(req, env, now) {
   return { id, renewCookie: touched ? sessionCookie(token) : null };
 }
 
-// Checks the password. Returns the cookie for a new session, or null. The new session replaces the one this browser had.
-async function logIn(env, password, now, old) {
-  if (!env.OWNER_PASSWORD || typeof password !== 'string' || !safeEqual(password, env.OWNER_PASSWORD)) return null;
+// Checks the password. Returns { cookie } for a new session, { waitS } when this address must wait, or {}.
+// The new session replaces the one this browser had.
+async function logIn(req, env, password, now, old) {
+  const { ok, waitS } = await checkPassword(req, env, password, now);
+  if (!ok) return { waitS };
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE owner_id = ? AND (last_used_at <= ? OR id = ?)').bind(OWNER, now - IDLE_S * 1000, old?.id ?? ''),
     env.DB.prepare('INSERT INTO sessions (id, owner_id, created_at, last_used_at) VALUES (?,?,?,?)').bind(await sessionId(token), OWNER, now, now),
   ]);
-  return sessionCookie(token);
+  return { cookie: sessionCookie(token) };
 }
 
 const redirect = (location, cookie) => new Response(null, { status: 303, headers: { location, 'set-cookie': cookie, 'cache-control': 'private, no-store' } });
 
-function loginPage(session, { wrong = false, notice = '' } = {}) {
+function loginPage(session, { wrong = false, notice = '', status = wrong ? 401 : 200 } = {}) {
   const body = session
     ? '<h1>Logged in</h1><form method="post" action="/logout"><button>Log out</button></form>' +
       '<form method="post" action="/logout-all"><p id="all-hint">Lost a device, or changed your password? End every login, including this one.</p>' +
@@ -386,7 +446,10 @@ function loginPage(session, { wrong = false, notice = '' } = {}) {
       (wrong ? '<p id="error" role="alert">Wrong password. Try again.</p>' : '') +
       `<input id="password" name="password" type="password" autocomplete="current-password" required autofocus${wrong ? ' aria-invalid="true" aria-describedby="error"' : ''}>` +
       '<button>Log in</button></form>';
-  return page({ title: session ? 'Logged in' : 'Log in', body, noindex: true, status: wrong ? 401 : 200 });
+  const res = page({ title: session ? 'Logged in' : 'Log in', body, noindex: true, status });
+  // Never inside another website's page, where it could trick the owner into using up their tries.
+  res.headers.set('content-security-policy', "frame-ancestors 'none'");
+  return res;
 }
 
 // The login pages, or null for any other address.
@@ -394,13 +457,25 @@ async function loginRoutes(req, env, path, session, now) {
   if (path === '/login' && (req.method === 'GET' || req.method === 'HEAD')) return loginPage(session);
   if (req.method !== 'POST') return null; // opening a logout address as a link does nothing
   if (path === '/login') {
+    // Browsers name the site a form came from. Another website's form must not use up the owner's tries.
+    const origin = req.headers.get('origin');
+    if (origin !== null && origin !== new URL(req.url).origin) return loginPage(null, { status: 403, notice: 'Please log in from this page.' });
     const form = await req.formData().catch(() => null);
-    const cookie = await logIn(env, form?.get('password'), now, session);
+    const { cookie, waitS } = await logIn(req, env, form?.get('password'), now, session);
+    if (waitS) {
+      const minutes = Math.ceil(waitS / 60);
+      const res = loginPage(null, { status: 429, notice: `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` });
+      res.headers.set('retry-after', String(waitS));
+      return res;
+    }
     return cookie ? redirect('/', cookie) : loginPage(null, { wrong: true });
   }
   if (path === '/api/login') {
+    // Only JSON: a browser won't let another website send that here, so it can't use up the owner's tries.
+    if (!req.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'no' }, 401);
     const body = await req.json().catch(() => null);
-    const cookie = await logIn(env, body?.password, now, session);
+    const { cookie, waitS } = await logIn(req, env, body?.password, now, session);
+    if (waitS) return Response.json({ error: 'too many tries' }, { status: 429, headers: { 'retry-after': String(waitS) } });
     return cookie ? Response.json({ ok: true }, { headers: { 'set-cookie': cookie } }) : json({ error: 'no' }, 401);
   }
   if (path === '/logout' || path === '/logout-all') {
@@ -414,11 +489,15 @@ async function loginRoutes(req, env, path, session, now) {
 }
 
 // ---------- router ----------
+// On every answer: no guessing file types, no showing the site inside another one, no passing share-link addresses to other sites.
+// Not "no-referrer": with that, browsers hide where the login form came from.
+const SAFETY_HEADERS = { 'x-content-type-options': 'nosniff', 'content-security-policy': "frame-ancestors 'none'", 'referrer-policy': 'same-origin' };
 export default {
   async fetch(req, env) {
     await ensureSchema(env);
     const session = await currentSession(req, env, clock(req, env));
     const res = await route(req, env, session);
+    for (const [k, v] of Object.entries(SAFETY_HEADERS)) res.headers.set(k, v);
     if (session?.renewCookie && !res.headers.has('set-cookie')) {
       res.headers.set('set-cookie', session.renewCookie);
       res.headers.set('cache-control', 'private, no-store'); // a cache must never hand the owner's cookie to someone else
@@ -482,7 +561,8 @@ async function route(req, env, session) {
         '</channel></rss>', { headers: { 'content-type': 'application/rss+xml' } });
   }
   if (parts[1] === 'tag' && parts[2]) {
-    const tag = decodeURIComponent(parts[2]);
+    let tag;
+    try { tag = decodeURIComponent(parts[2]); } catch { return notFound(); }
     return listingPage(env, world, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
   }
   return notFound();

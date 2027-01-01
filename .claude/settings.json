@@ -1,5 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLOUDFLARE_API_TOKEN": ""
+  },
   "permissions": {
     "allow": [
       "Bash(npm run dev)",
@@ -7,19 +10,38 @@
       "Bash(npm run test:leaks)"
     ],
     "ask": [
-      "Bash(git push)",
       "Bash(git push *)",
       "Bash(npm install *)",
       "Bash(npm i *)",
       "Bash(npm add *)",
-      "Bash(yarn add *)",
-      "Bash(pnpm add *)"
+      "Bash(npm ci *)",
+      "Bash(npm update *)",
+      "Bash(npm exec *)",
+      "Bash(npx *)",
+      "Bash(yarn *)",
+      "Bash(pnpm *)",
+      "Bash(pip install *)",
+      "Bash(npm run deploy *)",
+      "PowerShell(git push *)",
+      "PowerShell(npm install *)",
+      "PowerShell(npm i *)",
+      "PowerShell(npm add *)",
+      "PowerShell(npm ci *)",
+      "PowerShell(npm update *)",
+      "PowerShell(npm exec *)",
+      "PowerShell(npx *)",
+      "PowerShell(yarn *)",
+      "PowerShell(pnpm *)",
+      "PowerShell(pip install *)",
+      "PowerShell(npm run deploy *)"
     ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.*)",
       "Read(./**/.env)",
       "Read(./**/.env.*)",
+      "Read(./.dev.vars*)",
+      "Read(./**/.dev.vars*)",
       "Bash(rm -r *)",
       "Bash(rm -rf *)",
       "Bash(rm -fr *)",
@@ -32,7 +54,13 @@
       "Bash(*gallery-originals-backup*delete*)",
       "Bash(*delete*gallery-originals-backup*)",
       "Bash(*lifecycle*gallery-originals-backup*)",
-      "Bash(*lock remove*gallery-originals-backup*)"
+      "Bash(*lock remove*gallery-originals-backup*)",
+      "PowerShell(Remove-Item -r*)",
+      "PowerShell(Remove-Item * -r*)",
+      "PowerShell(*gallery-originals-backup*delete*)",
+      "PowerShell(*delete*gallery-originals-backup*)",
+      "PowerShell(*lifecycle*gallery-originals-backup*)",
+      "PowerShell(*lock remove*gallery-originals-backup*)"
     ]
   }
 }

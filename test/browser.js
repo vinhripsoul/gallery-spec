@@ -19,6 +19,7 @@ export const passwordBoxes = (res) => forms(res.text, res.path).flatMap((f) => f
 
 export class Browser {
   cookie = null; // { value, expires (ms), or null when it lasts only until the browser closes }
+  ip = null; // the network address the site sees, when a test needs its own
 
   // The same cookie in the hands of someone who copied it. It is sent whatever its browser expiry says,
   // so only the server can refuse it.
@@ -37,6 +38,7 @@ export class Browser {
     if (this.cookie) headers.cookie = `session=${this.cookie.value}`;
     if (at) headers['x-test-now'] = String(at);
     if (type) headers['content-type'] = type;
+    if (this.ip) headers['cf-connecting-ip'] = this.ip;
     if (method !== 'GET') headers.origin = BASE;
     const url = new URL(path, BASE);
     const r = await fetch(url, { method, body, headers, redirect: 'manual' });

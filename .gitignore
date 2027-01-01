@@ -2,3 +2,5 @@ node_modules/
 .wrangler/
 .env
 live-check.json
+.env.*
+.dev.vars*
