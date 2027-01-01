@@ -66,3 +66,13 @@ test('a share link with watermark on has watermarked thumbnails too, in gallerie
   expect(Buffer.compare(await thumb(plain, `/c/${c.id}`), before)).toBe(0);
   expect((await get(`/i/${im.id}/watermarked-thumb`)).status).toBe(404);
 });
+
+test('an upload that is not a readable image is refused and leaves no file behind', async () => {
+  const env = fakeEnv();
+  const res = await ask(env, '/api/images?parent_id=x', { method: 'POST', headers: { cookie: 'session=abc', 'content-type': 'image/png' }, body: 'not an image' });
+  expect(res.status).toBe(400);
+  expect(env.saved).toEqual([]);
+  const c = await character();
+  expect(await asOwner('POST', `/api/images?parent_id=${c.id}`, 'not an image', 'image/png')).toBe(400);
+  expect((await image({ parent: c.id })).id).toBeTruthy();
+});
