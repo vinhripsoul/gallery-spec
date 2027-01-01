@@ -49,3 +49,20 @@ test('every answer tells browsers not to guess file types, not to be framed, and
     expect(headers.get('referrer-policy'), path).toBe('same-origin');
   }
 });
+
+test('a share link with watermark on has watermarked thumbnails too, in galleries and on folder covers', async () => {
+  const f = await folder();
+  const c = await character({ parent: f.id });
+  const im = await image({ parent: c.id });
+  await update(c.id, { cover_image_id: im.id });
+  const thumb = async (token, path) => (await get(imgSrcs((await get(`/s/${token}${path}`)).text).find((u) => u.includes(im.id)))).bytes;
+  const plain = await shareLink(f.id), marked = await shareLink(f.id, { watermark: true });
+  const before = await thumb(plain, `/c/${c.id}`);
+  for (const path of [`/c/${c.id}`, `/f/${f.id}`]) {
+    const copy = await thumb(marked, path);
+    expect(copy.length, path).toBeGreaterThan(0);
+    expect(Buffer.compare(copy, before), path).not.toBe(0);
+  }
+  expect(Buffer.compare(await thumb(plain, `/c/${c.id}`), before)).toBe(0);
+  expect((await get(`/i/${im.id}/watermarked-thumb`)).status).toBe(404);
+});
