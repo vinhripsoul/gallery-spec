@@ -1,5 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLOUDFLARE_API_TOKEN": ""
+  },
   "permissions": {
     "allow": [
       "Bash(npm run dev)",
