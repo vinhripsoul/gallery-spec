@@ -40,6 +40,8 @@
       "Read(./.env.*)",
       "Read(./**/.env)",
       "Read(./**/.env.*)",
+      "Read(./.dev.vars*)",
+      "Read(./**/.dev.vars*)",
       "Bash(rm -r *)",
       "Bash(rm -rf *)",
       "Bash(rm -fr *)",
