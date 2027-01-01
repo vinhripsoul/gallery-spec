@@ -14,16 +14,17 @@ function stop(proc) {
   else try { process.kill(-proc.pid, 'SIGTERM'); } catch {}
 }
 
-export default async function setup() {
+// `testClock: false` starts the app the way the live site runs: a visitor's `x-test-now` header must do nothing.
+export async function startServer({ port = PORT, testClock = true } = {}) {
   // Every request has a timeout: a half-dead old server can accept a connection and never answer.
-  const ping = () => fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(3000) });
-  const inUse = `port ${PORT} is already in use by an old test server. Restart the PC, or stop the process listening on ${PORT}.`;
+  const ping = () => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) });
+  const inUse = `port ${port} is already in use by an old test server. Restart the PC, or stop the process listening on ${port}.`;
   try { await ping(); throw new Error(inUse); }
   catch (e) { if (e.message === inUse || e.name === 'TimeoutError') throw new Error(inUse); }
   const state = mkdtempSync(join(tmpdir(), 'gallery-test-'));
-  const proc = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--persist-to', state,
+  const proc = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--persist-to', state,
     '--var', 'OWNER_PASSWORD:test-owner-pw', '--var', 'SIGNING_SECRET:test-signing-secret',
-    '--var', 'ALLOW_TEST_CLOCK:1', '--show-interactive-dev-session=false'],
+    ...(testClock ? ['--var', 'ALLOW_TEST_CLOCK:1'] : []), '--show-interactive-dev-session=false'],
     { stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', shell: process.platform === 'win32', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
   proc.stdout.on('data', (d) => (log += d));
@@ -42,3 +43,5 @@ export default async function setup() {
     catch (e) { console.warn(`Could not remove test state folder ${state}: ${e.code}`); }
   };
 }
+
+export default () => startServer();

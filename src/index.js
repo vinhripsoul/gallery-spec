@@ -15,6 +15,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, token TEXT UNIQUE NOT NULL, item_id TEXT NOT NULL,
     label TEXT, include_private INTEGER NOT NULL DEFAULT 0, download INTEGER NOT NULL DEFAULT 0, watermark INTEGER NOT NULL DEFAULT 0,
     expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS login_tries (who TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tries INTEGER NOT NULL, until INTEGER NOT NULL)`,
 ];
 let schemaReady;
 const ensureSchema = (env) => (schemaReady ??= env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s))));
@@ -341,6 +342,40 @@ async function isOwner(req, env) {
   return !!m && safeEqual(m[1], await hmac(env, 'owner-session'));
 }
 
+// ---------- password guessing limit ----------
+const MAX_TRIES = 5, TRIES_WINDOW_MS = 15 * 60_000;
+
+// Who is trying: the network address Cloudflare saw (it overwrites anything a visitor sends), stored scrambled.
+// One home IPv6 network can use endless addresses, so only its network part (first four groups) counts.
+function whoIsTrying(req, env) {
+  const ip = req.headers.get('cf-connecting-ip') || 'unknown';
+  if (!ip.includes(':')) return hmac(env, `login-try|${ip}`);
+  const [head, tail] = ip.toLowerCase().split('::');
+  const groups = head ? head.split(':') : [];
+  const rest = tail ? tail.split(':') : [];
+  if (tail !== undefined) groups.push(...Array(Math.max(0, 8 - groups.length - rest.length)).fill('0'), ...rest);
+  return hmac(env, `login-try|${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}`);
+}
+
+// Checks a password. Each try is counted before the password is looked at, so guesses sent all at once can't slip past.
+// Returns { ok } or, when this address has used up its tries, { ok: false, waitS }.
+async function checkPassword(req, env, password) {
+  const now = clock(req, env), who = await whoIsTrying(req, env);
+  const refused = (r) => ({ ok: false, waitS: Math.ceil((r.until - now) / 1000) });
+  // Already refused: answer without writing, so a flood of tries can't eat the database's daily writes.
+  const seen = await env.DB.prepare('SELECT tries, until FROM login_tries WHERE owner_id = ? AND who = ? AND until > ?').bind(OWNER, who, now).first();
+  if (seen?.tries >= MAX_TRIES) return refused(seen);
+  const [, { results: [row] }] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM login_tries WHERE owner_id = ? AND until <= ?').bind(OWNER, now),
+    env.DB.prepare(`INSERT INTO login_tries (who, owner_id, tries, until) VALUES (?,?,1,?)
+      ON CONFLICT (who) DO UPDATE SET tries = tries + 1 RETURNING tries, until`).bind(who, OWNER, now + TRIES_WINDOW_MS),
+  ]);
+  if (row.tries > MAX_TRIES) return refused(row);
+  const ok = !!env.OWNER_PASSWORD && typeof password === 'string' && safeEqual(password, env.OWNER_PASSWORD);
+  if (ok) await env.DB.prepare('DELETE FROM login_tries WHERE owner_id = ? AND who = ?').bind(OWNER, who).run();
+  return { ok };
+}
+
 // ---------- router ----------
 export default {
   async fetch(req, env) {
@@ -350,8 +385,11 @@ export default {
     const owner = await isOwner(req, env);
 
     if (url.pathname === '/api/login' && req.method === 'POST') {
-      const { password } = await req.json().catch(() => ({}));
-      if (!env.OWNER_PASSWORD || typeof password !== 'string' || !safeEqual(password, env.OWNER_PASSWORD)) return json({ error: 'no' }, 401);
+      // Only JSON: a browser won't let another website send that here, so it can't use up the owner's tries.
+      if (!req.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'no' }, 401);
+      const { ok, waitS } = await checkPassword(req, env, (await req.json().catch(() => null))?.password);
+      if (waitS) return Response.json({ error: 'too many tries' }, { status: 429, headers: { 'retry-after': String(waitS) } });
+      if (!ok) return json({ error: 'no' }, 401);
       return new Response('{"ok":true}', { headers: { 'content-type': 'application/json',
         'set-cookie': `session=${await hmac(env, 'owner-session')}; HttpOnly; Secure; SameSite=Lax; Path=/` } });
     }
@@ -403,7 +441,8 @@ export default {
           '</channel></rss>', { headers: { 'content-type': 'application/rss+xml' } });
     }
     if (parts[1] === 'tag' && parts[2]) {
-      const tag = decodeURIComponent(parts[2]);
+      let tag;
+      try { tag = decodeURIComponent(parts[2]); } catch { return notFound(); }
       return listingPage(env, world, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
     }
     return notFound();
