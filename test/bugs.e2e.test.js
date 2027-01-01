@@ -1,0 +1,39 @@
+// Regression tests for bugs. Visibility statements live in visibility.e2e.test.js, so the leak gate can match them one to one.
+import { test, expect } from 'vitest';
+import app from '../src/index.js';
+import { BASE, login, folder, character, image, shareLink, update, get, imgSrcs, png } from './helpers.js';
+
+// The app with a made-up database and bucket, for states the real API no longer lets anyone create.
+function fakeEnv(items = []) {
+  const saved = [];
+  const rows = (sql) => (/FROM items/.test(sql) ? items : []);
+  const first = (sql) => (/FROM sessions/.test(sql) ? { last_used_at: Date.now() } : /FROM items/.test(sql) ? { id: 'x' } : null);
+  const prepare = (sql) => ({ sql, bind() { return this; }, run: async () => ({}), first: async () => first(sql) });
+  return {
+    saved, SIGNING_SECRET: 'test', DB: { prepare, batch: async (list) => list.map((s) => ({ results: rows(s.sql) })) },
+    BUCKET: { put: async (key) => { saved.push(key); }, get: async () => null },
+  };
+}
+const row = (o) => ({ owner_id: 'owner', kind: 'character', parent_id: null, visibility: 'public', tags: '[]', cover_image_id: null, ...o });
+const ask = (env, path, init) => app.fetch(new Request(`http://gallery.test${path}`, init), env);
+const asOwner = async (method, path, body, type = 'application/json') => (await fetch(`${BASE}${path}`, {
+  method, headers: { cookie: await login(), 'content-type': type }, body: type === 'application/json' ? JSON.stringify(body) : body,
+})).status;
+
+test('an item whose parent folder is missing is private, even when set to public', async () => {
+  const env = fakeEnv([row({ id: 'lost', title: 'Lost one', parent_id: 'gone' }), row({ id: 'fine', title: 'Fine one' })]);
+  expect((await ask(env, '/c/fine')).status).toBe(200);
+  expect((await ask(env, '/c/lost')).status).toBe(404);
+  for (const path of ['/', '/sitemap.xml', '/rss.xml', '/search?q=lost']) expect(await (await ask(env, path)).text(), path).not.toMatch(/lost/i);
+});
+
+test('nothing can be filed under a parent that does not exist', async () => {
+  const c = await character({ visibility: 'public' });
+  expect(await asOwner('POST', '/api/items', { kind: 'character', title: 'x', parent_id: 'nope' })).toBe(400);
+  expect(await asOwner('PATCH', `/api/items/${c.id}`, { parent_id: 'nope' })).toBe(400);
+  expect(await asOwner('PATCH', `/api/items/${c.id}`, { parent_id: '' })).toBe(400);
+  expect(await asOwner('POST', '/api/images?parent_id=nope', png(), 'image/png')).toBe(400);
+  const f = await folder();
+  expect(await asOwner('PATCH', `/api/items/${c.id}`, { parent_id: f.id })).toBe(200);
+  expect(await asOwner('PATCH', `/api/items/${c.id}`, { parent_id: null })).toBe(200);
+});
