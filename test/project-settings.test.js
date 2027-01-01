@@ -38,3 +38,12 @@ test('local password files stay out of git and out of reach', () => {
   }
   for (const rule of ['Read(./.dev.vars*)', 'Read(./**/.dev.vars*)']) expect(settings.permissions.deny).toContain(rule);
 });
+
+test('workflows pin every action to an exact commit and hand secrets only to the steps that need them', () => {
+  for (const file of readdirSync('.github/workflows')) {
+    const text = readFileSync(`.github/workflows/${file}`, 'utf8');
+    for (const [, ref] of text.matchAll(/uses:\s*[^@\s]+@(\S+)/g)) expect(ref, file).toMatch(/^[0-9a-f]{40}$/);
+    const beforeJobs = text.slice(0, text.search(/^jobs:/m));
+    expect(beforeJobs, file).not.toContain('secrets.');
+  }
+});
