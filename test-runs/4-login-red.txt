@@ -1,0 +1,329 @@
+
+ RUN  v3.2.7 /home/user/gallery-spec
+
+ ✓ test/visibility.e2e.test.js (41 tests) 4206ms
+ ❯ test/login-sessions.e2e.test.js (15 tests | 15 failed) 516ms
+   × Logging in > L1. The form is there 32ms
+     → status of /login: expected 404 to be 200 // Object.is equality
+   × Logging in > L2. Wrong password 28ms
+     → a form with a "Log in" button on /login (got status 404): expected undefined to be truthy
+   × Logging in > L3. Right password 25ms
+     → a form with a "Log in" button on /login (got status 404): expected undefined to be truthy
+   × Logging in > L4. Each login is its own session 14ms
+     → expected 'fd212d153d679259118d6661500273b8b6256…' not to be 'fd212d153d679259118d6661500273b8b6256…' // Object.is equality
+   × Expiring > L5. Idle too long 42ms
+     → private page after 7 days without use: expected 200 to be 404 // Object.is equality
+   × Expiring > L6. Use keeps it alive 36ms
+     → day 12: expected 404 to be 200 // Object.is equality
+   × Expiring > L7. Old cookies stop working 21ms
+     → private page with an old never-expiring cookie: expected 200 to be 404 // Object.is equality
+   × Logging out > L8. Where the buttons are 21ms
+     → a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+   × Logging out > L9. Log out on one device 38ms
+     → a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+   × Logging out > L10. Log out on all devices 27ms
+     → a form with a "Log out on all devices" button on /login (got status 404): expected undefined to be truthy
+   × Logging out > L11. A link cannot log the owner out 19ms
+     → a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+   × What an expired session sees > L12. Private or unlisted page 35ms
+     → private page: expected 200 to be 404 // Object.is equality
+   × What an expired session sees > L13. Images from an earlier owner page 114ms
+     → a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+   × What an expired session sees > L14. Public pages 39ms
+     → private outfit on a public page: expected '<!doctype html><html lang="en"><head>…' not to contain 'O1cc54add'
+   × What an expired session sees > L15. Owner changes 24ms
+     → create with an expired session: expected 200 to be 401 // Object.is equality
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 15 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging in > L1. The form is there
+AssertionError: status of /login: expected 404 to be 200 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 200[39m
+[31m+ 404[39m
+
+ ❯ test/login-sessions.e2e.test.js:51:44
+     49|   test('L1. The form is there', async () => {
+     50|     const res = await new Browser().open('/login');
+     51|     expect(res.status, 'status of /login').toBe(200);
+       |                                            ^
+     52|     expect(passwordBoxes(res)).toHaveLength(1);
+     53|     const form = formWith(res, 'Log in');
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging in > L2. Wrong password
+AssertionError: a form with a "Log in" button on /login (got status 404): expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ formOn test/login-sessions.e2e.test.js:39:89
+     37|   const res = await browser.open('/login', opts);
+     38|   const form = formWith(res, button);
+     39|   expect(form, `a form with a "${button}" button on /login (got status…
+       |                                                                                         ^
+     40|   return form;
+     41| }
+ ❯ test/login-sessions.e2e.test.js:63:39
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging in > L3. Right password
+AssertionError: a form with a "Log in" button on /login (got status 404): expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ formOn test/login-sessions.e2e.test.js:39:89
+     37|   const res = await browser.open('/login', opts);
+     38|   const form = formWith(res, button);
+     39|   expect(form, `a form with a "${button}" button on /login (got status…
+       |                                                                                         ^
+     40|   return form;
+     41| }
+ ❯ test/login-sessions.e2e.test.js:74:37
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging in > L4. Each login is its own session
+AssertionError: expected 'fd212d153d679259118d6661500273b8b6256…' not to be 'fd212d153d679259118d6661500273b8b6256…' // Object.is equality
+ ❯ test/login-sessions.e2e.test.js:87:37
+     85|   test('L4. Each login is its own session', async () => {
+     86|     const [laptop, phone] = [await loggedIn(), await loggedIn()];
+     87|     expect(laptop.cookie.value).not.toBe(phone.cookie.value);
+       |                                     ^
+     88|   });
+     89| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Expiring > L5. Idle too long
+AssertionError: private page after 7 days without use: expected 200 to be 404 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 404[39m
+[31m+ 200[39m
+
+ ❯ expectLoggedOut test/login-sessions.e2e.test.js:33:27
+     31| async function expectLoggedOut(browser, privatePage, opts, why) {
+     32|   const res = await browser.open(pageOf(privatePage), opts);
+     33|   expect(res.status, why).toBe(404);
+       |                           ^
+     34|   await expectNotFound(res);
+     35| }
+ ❯ test/login-sessions.e2e.test.js:98:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Expiring > L6. Use keeps it alive
+AssertionError: day 12: expected 404 to be 200 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 200[39m
+[31m+ 404[39m
+
+ ❯ expectLoggedIn test/login-sessions.e2e.test.js:28:27
+     26| async function expectLoggedIn(browser, privatePage, opts, why) {
+     27|   const res = await browser.open(pageOf(privatePage), opts);
+     28|   expect(res.status, why).toBe(200);
+       |                           ^
+     29|   expect(res.text, why).toContain(privatePage.title);
+     30| }
+ ❯ test/login-sessions.e2e.test.js:109:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Expiring > L7. Old cookies stop working
+AssertionError: private page with an old never-expiring cookie: expected 200 to be 404 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 404[39m
+[31m+ 200[39m
+
+ ❯ expectLoggedOut test/login-sessions.e2e.test.js:33:27
+     31| async function expectLoggedOut(browser, privatePage, opts, why) {
+     32|   const res = await browser.open(pageOf(privatePage), opts);
+     33|   expect(res.status, why).toBe(404);
+       |                           ^
+     34|   await expectNotFound(res);
+     35| }
+ ❯ test/login-sessions.e2e.test.js:119:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging out > L8. Where the buttons are
+AssertionError: a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ formOn test/login-sessions.e2e.test.js:39:89
+     37|   const res = await browser.open('/login', opts);
+     38|   const form = formWith(res, button);
+     39|   expect(form, `a form with a "${button}" button on /login (got status…
+       |                                                                                         ^
+     40|   return form;
+     41| }
+ ❯ test/login-sessions.e2e.test.js:127:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging out > L9. Log out on one device
+AssertionError: a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ formOn test/login-sessions.e2e.test.js:39:89
+     37|   const res = await browser.open('/login', opts);
+     38|   const form = formWith(res, button);
+     39|   expect(form, `a form with a "${button}" button on /login (got status…
+       |                                                                                         ^
+     40|   return form;
+     41| }
+ ❯ test/login-sessions.e2e.test.js:143:24
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging out > L10. Log out on all devices
+AssertionError: a form with a "Log out on all devices" button on /login (got status 404): expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ formOn test/login-sessions.e2e.test.js:39:89
+     37|   const res = await browser.open('/login', opts);
+     38|   const form = formWith(res, button);
+     39|   expect(form, `a form with a "${button}" button on /login (got status…
+       |                                                                                         ^
+     40|   return form;
+     41| }
+ ❯ test/login-sessions.e2e.test.js:153:24
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > Logging out > L11. A link cannot log the owner out
+AssertionError: a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ formOn test/login-sessions.e2e.test.js:39:89
+     37|   const res = await browser.open('/login', opts);
+     38|   const form = formWith(res, button);
+     39|   expect(form, `a form with a "${button}" button on /login (got status…
+       |                                                                                         ^
+     40|   return form;
+     41| }
+ ❯ test/login-sessions.e2e.test.js:164:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > What an expired session sees > L12. Private or unlisted page
+AssertionError: private page: expected 200 to be 404 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 404[39m
+[31m+ 200[39m
+
+ ❯ test/login-sessions.e2e.test.js:180:48
+    178|     for (const visibility of ['private', 'unlisted']) {
+    179|       const res = await browser.open(pageOf(await make(owner, 'charact…
+    180|       expect(res.status, `${visibility} page`).toBe(404);
+       |                                                ^
+    181|       expect(res.text, `${visibility} page looks like a made-up addres…
+    182|       expect(res.text).not.toMatch(/log ?in/i);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > What an expired session sees > L13. Images from an earlier owner page
+AssertionError: a form with a "Log out" button on /login (got status 404): expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ formOn test/login-sessions.e2e.test.js:39:89
+     37|   const res = await browser.open('/login', opts);
+     38|   const form = formWith(res, button);
+     39|   expect(form, `a form with a "${button}" button on /login (got status…
+       |                                                                                         ^
+     40|   return form;
+     41| }
+ ❯ test/login-sessions.e2e.test.js:196:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > What an expired session sees > L14. Public pages
+AssertionError: private outfit on a public page: expected '<!doctype html><html lang="en"><head>…' not to contain 'O1cc54add'
+
+Expected: [32m"O1cc54add"[39m
+Received: [31m"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>C768471bc</title><meta name="robots" content="noindex"><meta property="og:title" content="C768471bc"><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{--wall:#fff;--mat:#f3f1ee;--ink:#1c1c1c;--muted:#595959;--rule:#e3e3e3;--frame:#d6d3ce;color-scheme:light}img{-webkit-user-drag:none;user-select:none}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--wall);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}::selection{background:var(--ink);color:var(--wall)}a{color:inherit;text-decoration:none;text-underline-offset:.2em;text-decoration-thickness:1px}a:hover{text-decoration:underline}:focus-visible{outline:2px solid var(--ink);outline-offset:4px}header.site,main{width:min(1056px,100% - 2*clamp(16px,4vw,32px));margin:0 auto}header.site{padding:clamp(20px,4vw,36px) 0 16px;border-bottom:1px solid var(--rule)}header.site a{display:inline-block;padding:4px 0;font:600 clamp(18px,2.4vw,24px)/1.2 "Cormorant Garamond","EB Garamond",Garamond,"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;letter-spacing:.08em;text-transform:uppercase}main{padding:clamp(24px,5vw,48px) 0 96px}h1,h2{font-family:"Cormorant Garamond","EB Garamond",Garamond,"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;font-weight:600;line-height:1.1;text-wrap:balance;letter-spacing:-.01em}h1{font-size:clamp(34px,6vw,56px);margin:0 0 clamp(24px,4vw,40px)}h1+p{margin-top:-12px!important}h2{font-size:clamp(24px,3vw,30px);margin:64px 0 20px}main>p{margin:0 0 32px;color:var(--muted);font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-variant-numeric:tabular-nums}main>p a{display:inline-block;padding:4px 0;margin-right:12px}ul.grid,ul.gallery{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:48px clamp(24px,4vw,48px)}ul.grid:empty::before,ul.gallery:empty::before{content:"Nothing on this wall yet.";grid-column:1/-1;color:var(--muted);font-style:italic}ul.grid a{display:block}ul.grid img,ul.gallery img{display:block;width:100%;aspect-ratio:4/5;background:var(--mat);border:12px solid var(--wall);outline:1px solid var(--frame);box-sizing:border-box;box-shadow:0 10px 24px -14px rgba(0,0,0,.35);transition:box-shadow .3s cubic-bezier(.2,.8,.2,1)}ul.grid img{object-fit:cover}ul.gallery img{object-fit:contain}ul.grid a:hover img,ul.gallery a:hover img{box-shadow:0 18px 36px -16px rgba(0,0,0,.45)}ul.grid span{display:block;margin-top:14px;font:italic 500 22px/1.25 "Cormorant Garamond","EB Garamond",Garamond,"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif}ul.grid a:hover{text-decoration:none}ul.grid a:hover span{text-decoration:underline}ul.gallery li>a[download]{display:inline-block;margin-top:10px;padding:4px 0;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}ul.relationships{list-style:none;margin:64px 0 0;padding:20px 0 0;border-top:1px solid var(--rule);display:flex;flex-wrap:wrap;gap:8px 32px;color:var(--muted)}ul.relationships a{font:italic 500 20px/1.3 "Cormorant Garamond","EB Garamond",Garamond,"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;color:var(--ink);padding:4px 0;display:inline-block}main nav{display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-top:64px;padding-top:20px;border-top:1px solid var(--rule);font-size:12px;letter-spacing:.12em;text-transform:uppercase}main nav a{padding:8px 0}main nav a[rel=next]{margin-left:auto}@media (max-width:600px){ul.grid,ul.gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 16px}ul.grid img,ul.gallery img{border-width:6px}ul.grid span{font-size:19px;margin-top:10px}}@media (prefers-reduced-motion:reduce){ul.grid img,ul.gallery img{transition:none}}</style></head><body oncontextmenu="return false"><header class="site"><a href="/">The Collection</a></header><main><h1>C768471bc</h1><ul class="gallery"></ul><section><h2><a href="/o/56edb4120b594819bef15723f966dbba">O1cc54add</a></h2><ul class="gallery"></ul></section><nav><a rel="prev" href="/c/e06b862e85fe485283c4240cf5008fb7">prev: C6e978c01</a></nav></main></body></html>"[39m
+
+ ❯ test/login-sessions.e2e.test.js:212:61
+    210|     expect(res.status).toBe(200);
+    211|     expect(res.text).toContain(c.title);
+    212|     expect(res.text, 'private outfit on a public page').not.toContain(…
+       |                                                             ^
+    213|     expect(res.text, 'same page as a visitor').toBe((await get(pageOf(…
+    214|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/15]⎯
+
+ FAIL  test/login-sessions.e2e.test.js > What an expired session sees > L15. Owner changes
+AssertionError: create with an expired session: expected 200 to be 401 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 401[39m
+[31m+ 200[39m
+
+ ❯ test/login-sessions.e2e.test.js:222:61
+    220|     const [newTitle, edited] = [uid('New'), uid('Edited')];
+    221|     const create = await browser.json('POST', '/api/items', { kind: 'c…
+    222|     expect(create.status, 'create with an expired session').toBe(401);
+       |                                                             ^
+    223|     const edit = await browser.json('PATCH', `/api/items/${c.id}`, { t…
+    224|     expect(edit.status, 'edit with an expired session').toBe(401);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/15]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  15 failed | 41 passed (56)
+   Start at  04:32:53
+   Duration  10.06s (transform 77ms, setup 0ms, collect 95ms, tests 4.72s, environment 0ms, prepare 85ms)
+

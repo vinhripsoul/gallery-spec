@@ -23,7 +23,7 @@ Read the commits and diff since the last release. Write a short plain-language l
 Show the summary and ask the user: "Deploy this?" Wait for an explicit yes. Anything else means stop.
 
 ## 5. Deploy
-Run `npm run deploy` on the owner's PC. It runs the leak gate and tests again first (`predeploy`), then deploys, then runs the live check (`postdeploy`). The production token is a user variable on the owner's PC only; never ask for it.
+Ask the owner to deploy from their own PowerShell window with the three lines in docs/SETUP.md step 8, and to paste the output. Claude's commands have no production token on purpose; never ask for it. `npm run deploy` runs the leak gate and tests again first (`predeploy`), then deploys, then runs the live check (`postdeploy`).
 If Cloudflare setup is not done yet (docs/SETUP.md), stop and say which step is missing.
 
 ## 6. Check the live site

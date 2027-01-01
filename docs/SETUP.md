@@ -4,7 +4,7 @@ Do these once, in order. Each step says what it unlocks. Nothing here deploys th
 
 Where secrets live, in short:
 - **GitHub** (repo Settings > Secrets and variables > Actions): only the preview token, the preview account id, and the Claude token. Nothing there can reach the live site or your real images.
-- **Your PC** (a Windows user variable, never in the repo): the production Cloudflare token.
+- **Your password manager** (never in the repo, never saved on the PC): the production Cloudflare token. You paste it when you deploy.
 - **Cloudflare** (Worker secrets, encrypted): the owner password and image-signing key for each account.
 
 ## 1. Production Cloudflare account (the real site)
@@ -78,15 +78,25 @@ It asks for the owner password (typing stays hidden), makes three test character
 
 ## 7. Narrow the production token (do last)
 Steps 1 to 6 use your full login. Now switch your PC to a token that can only deploy the site.
-In the production account, make a deploy-only token: My Profile > API Tokens > Create Token > Custom. Give it **Workers Scripts: Edit** for the `character-gallery` Worker only, and **D1: Edit**. No DNS, billing or R2 delete. Save it as a Windows user variable, in PowerShell:
+In the production account, make a deploy-only token: My Profile > API Tokens > Create Token > Custom. Give it **Workers Scripts: Edit** for the `character-gallery` Worker only, and **D1: Edit**. No DNS, billing or R2 delete. Save the token in your password manager. Don't save it on the PC: every program you start, Claude's commands included, could then use it to change the live site. The account id is not a secret, so that one can stay, in PowerShell:
    ```
-   [Environment]::SetEnvironmentVariable('CLOUDFLARE_API_TOKEN', 'paste-it-here', 'User')
    [Environment]::SetEnvironmentVariable('CLOUDFLARE_ACCOUNT_ID', 'your-production-account-id', 'User')
    ```
-   Open a new terminal afterwards, then run `npx wrangler logout` so your PC uses only this narrow token.
+   If you saved the token on the PC before, remove it, then open a new terminal and restart Claude:
+   ```
+   [Environment]::SetEnvironmentVariable('CLOUDFLARE_API_TOKEN', $null, 'User')
+   npx wrangler logout
+   ```
+   `.claude/settings.json` also blanks the token for every command Claude runs in this project.
 
 ## 8. Deploying (every release)
-First merge the PR on GitHub, then on your PC run `git checkout main` and `git pull`. Say "release" to Claude on your PC, or run `npm run deploy` yourself. It always:
+First merge the PR on GitHub, then on your PC run `git checkout main` and `git pull`. Say "release" to Claude to run the checks and get a summary first. The deploy itself is yours to run, in your own PowerShell window:
+```
+$env:CLOUDFLARE_API_TOKEN = Read-Host 'Cloudflare token'
+npm run deploy
+Remove-Item Env:CLOUDFLARE_API_TOKEN
+```
+`npm run deploy` always:
 1. refuses unless your copy is exactly the latest `main` with no local edits, then runs the leak gate and all tests, and stops if any fail;
 2. deploys;
 3. runs the live check, and rolls back automatically if any check fails.

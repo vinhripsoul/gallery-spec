@@ -32,6 +32,7 @@ function png(w = 120, h = 90) {
 
 const login = await fetch(`${site}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ password: await askHidden('Owner password: ') }) });
+if (login.status === 429) { console.error(`Too many wrong passwords. Wait ${Math.ceil(login.headers.get('retry-after') / 60)} minutes, then try again.`); process.exit(1); }
 if (!login.ok) { console.error('Login failed: wrong password, or wrong site address.'); process.exit(1); }
 const cookie = login.headers.get('set-cookie').split(';')[0];
 

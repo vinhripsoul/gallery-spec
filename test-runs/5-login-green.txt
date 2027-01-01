@@ -1,0 +1,17 @@
+
+> test
+> vitest run
+
+
+ RUN  v3.2.7 /home/user/gallery-spec
+
+ ✓ test/visibility.e2e.test.js (41 tests) 4781ms
+   ✓ A. Pages > 11. The owner sees public, unlisted and private pages and images.  340ms
+ ✓ test/login-sessions.e2e.test.js (15 tests) 1166ms
+ ✓ test/login-review.e2e.test.js (4 tests) 170ms
+
+ Test Files  3 passed (3)
+      Tests  60 passed (60)
+   Start at  05:20:54
+   Duration  8.36s (transform 72ms, setup 0ms, collect 111ms, tests 6.12s, environment 0ms, prepare 96ms)
+
