@@ -1,6 +1,6 @@
 # Outside systems
 
-Nothing here is connected yet. Ask the owner before connecting any of them.
+No server is connected. Ask the owner before connecting any system below. The one approved browser is under "Local browser".
 
 | System | Why | Narrowest access that works |
 |---|---|---|
@@ -8,7 +8,7 @@ Nothing here is connected yet. Ask the owner before connecting any of them.
 | Cloudflare D1 (database) | Run migrations and check data during dev. | Local D1 through `wrangler dev` for daily work. Production: read-only, one database. Migrations on existing data need asking first. |
 | Cloudflare R2 (image storage) | Upload test images, check signed URLs work. | Local R2 for dev. Production: read-only on one bucket. Never delete or overwrite originals. No bucket-policy changes. |
 | Cloudflare Workers/Pages (hosting) | Deploy during release. | API token scoped to one account and one Worker/Pages project, edit only. No DNS, billing or other projects. Only used after owner says yes. |
-| Browser | Check public, unlisted and private pages on the live site after deploy. | Logged-out browsing of the site's own domain only. No owner login, no other sites. |
+| Browser (live site) | Check public, unlisted and private pages on the live site after deploy. | Logged-out browsing of the site's own domain only. No owner login, no other sites. |
 | npm registry | Install packages. | Read-only install. New dependencies need asking first. |
 
 Not needed: payment services, email, analytics, AI services.
@@ -24,3 +24,12 @@ Answer every line, show the owner the answers, and wait for a yes. An unanswered
 - [ ] **Credentials:** what does it need, and where will they be stored? Never in a committed file.
 - [ ] **Scope:** this project only.
 - [ ] **Database, if one is involved:** read-only and test data only.
+
+## Local browser
+
+Approved by the owner on 2027-01-01 for the local site only: the Playwright (Microsoft) and Chrome for Testing (Google) already installed in the Claude cloud workspace. Nothing is added to this repo.
+
+- **Use:** open a page, read it, set the window size, take a screenshot.
+- **Limit:** block every request except the local site's own address. The browser can click, submit, upload and reach other sites, so each script must set this block itself.
+- **Site data:** start it the way `test/global-setup.js` does, with a fresh local database and the test values. No real credentials.
+- **Ruled out:** Microsoft's Playwright MCP server (new package, includes a run-any-code tool) and Claude in Chrome (uses the owner's own signed-in browser).
