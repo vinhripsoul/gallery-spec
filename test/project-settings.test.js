@@ -14,3 +14,20 @@ const covered = (list, tool, cmd) => settings.permissions[list].some((r) => r.st
 test('commands Claude runs never get the Cloudflare token', () => {
   expect(settings.env?.CLOUDFLARE_API_TOKEN).toBe('');
 });
+
+test('installing packages, running unlisted tools, pushing and deploying ask first, in Bash and in PowerShell', () => {
+  for (const tool of ['Bash', 'PowerShell']) {
+    for (const cmd of ['npm install', 'npm install left-pad', 'npm i left-pad', 'npm add x', 'npm ci', 'npm update', 'npm exec x', 'npx x',
+      'yarn', 'yarn add x', 'pnpm install', 'pnpm add x', 'pip install x', 'git push', 'git push origin main', 'npm run deploy']) {
+      expect(covered('ask', tool, cmd), `${tool}: ${cmd}`).toBe(true);
+    }
+  }
+  for (const cmd of ['npm test', 'npm run dev', 'npm run test:leaks']) expect(covered('ask', 'Bash', cmd), cmd).toBe(false);
+});
+
+test('deleting folders and touching the backup bucket are blocked in PowerShell too', () => {
+  for (const cmd of ['Remove-Item -Recurse src', 'Remove-Item src -Recurse -Force', 'Remove-Item -r src',
+    'npx wrangler r2 object delete gallery-originals-backup/original/x', 'npx wrangler r2 bucket lock remove gallery-originals-backup x']) {
+    expect(covered('deny', 'PowerShell', cmd), cmd).toBe(true);
+  }
+});
