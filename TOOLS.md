@@ -12,3 +12,15 @@ Nothing here is connected yet. Ask the owner before connecting any of them.
 | npm registry | Install packages. | Read-only install. New dependencies need asking first. |
 
 Not needed: payment services, email, analytics, AI services.
+
+## Before connecting a server
+
+Answer every line, show the owner the answers, and wait for a yes. An unanswered line counts as a fail.
+
+- [ ] **Publisher:** who publishes it, and is the source public?
+- [ ] **Updated:** when was it last updated?
+- [ ] **Tools:** what tools does it expose?
+- [ ] **Reach:** can any tool write, delete or send data out? Name each one.
+- [ ] **Credentials:** what does it need, and where will they be stored? Never in a committed file.
+- [ ] **Scope:** this project only.
+- [ ] **Database, if one is involved:** read-only and test data only.
