@@ -316,10 +316,13 @@ async function ownerApi(req, env, url, parts) {
     if (!v || !parent || !(await parentOk(parent))) return json({ error: 'bad input' }, 400);
     const bytes = new Uint8Array(await req.arrayBuffer());
     const ct = req.headers.get('content-type') || 'application/octet-stream';
+    // Copies first: a file that can't be read as an image is refused before anything is stored.
+    let display, thumb;
+    try { display = makeCopy(bytes, DISPLAY_W); thumb = makeCopy(bytes, THUMB_W); } catch { return json({ error: 'not a readable image' }, 400); }
     const newId = rid();
     await env.BUCKET.put(`original/${newId}`, bytes, { httpMetadata: { contentType: ct } }); // byte-for-byte
-    await env.BUCKET.put(`display/${newId}`, makeCopy(bytes, DISPLAY_W), { httpMetadata: { contentType: 'image/webp' } });
-    await env.BUCKET.put(`thumb/${newId}`, makeCopy(bytes, THUMB_W), { httpMetadata: { contentType: 'image/webp' } });
+    await env.BUCKET.put(`display/${newId}`, display, { httpMetadata: { contentType: 'image/webp' } });
+    await env.BUCKET.put(`thumb/${newId}`, thumb, { httpMetadata: { contentType: 'image/webp' } });
     await env.DB.prepare('INSERT INTO items (id, owner_id, kind, parent_id, title, visibility, content_type, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .bind(newId, OWNER, 'image', parent, url.searchParams.get('title') || '', v, ct, Date.now()).run();
     return json({ id: newId });
