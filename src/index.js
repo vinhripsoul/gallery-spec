@@ -17,6 +17,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, token TEXT UNIQUE NOT NULL, item_id TEXT NOT NULL,
     label TEXT, include_private INTEGER NOT NULL DEFAULT 0, download INTEGER NOT NULL DEFAULT 0, watermark INTEGER NOT NULL DEFAULT 0,
     expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS login_tries (who TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tries INTEGER NOT NULL, until INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL)`,
 ];
 let schemaReady;
@@ -31,7 +32,7 @@ async function hmac(env, msg) {
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SIGNING_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
-const safeEqual = (a, b) => a.length === b.length && [...a].reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
+const safeEqual = (a, b) => a.length === b.length && a.split('').reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
 const clock = (req, env) => (env.ALLOW_TEST_CLOCK === '1' && req.headers.get('x-test-now')) ? Number(req.headers.get('x-test-now')) : Date.now();
 const json = (data, status = 200) => Response.json(data, { status });
 const NOT_FOUND_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>';
@@ -351,6 +352,40 @@ async function ownerApi(req, env, url, parts) {
   return json({ error: 'not found' }, 404);
 }
 
+// ---------- password guessing limit ----------
+const MAX_TRIES = 5, TRIES_WINDOW_MS = 15 * 60_000;
+
+// Who is trying: the network address Cloudflare saw (it overwrites anything a visitor sends), stored scrambled.
+// One home IPv6 network can use endless addresses, so only its network part (first four groups) counts.
+function whoIsTrying(req, env) {
+  const ip = req.headers.get('cf-connecting-ip') || 'unknown';
+  if (!ip.includes(':')) return hmac(env, `login-try|${ip}`);
+  const [head, tail] = ip.toLowerCase().split('::');
+  const groups = head ? head.split(':') : [];
+  const rest = tail ? tail.split(':') : [];
+  if (tail !== undefined) groups.push(...Array(Math.max(0, 8 - groups.length - rest.length)).fill('0'), ...rest);
+  return hmac(env, `login-try|${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}`);
+}
+
+// Checks a password. Each try is counted before the password is looked at, so guesses sent all at once can't slip past.
+// Returns { ok } or, when this address has used up its tries, { ok: false, waitS }.
+async function checkPassword(req, env, password, now) {
+  const who = await whoIsTrying(req, env);
+  const refused = (r) => ({ ok: false, waitS: Math.ceil((r.until - now) / 1000) });
+  // Already refused: answer without writing, so a flood of tries can't eat the database's daily writes.
+  const seen = await env.DB.prepare('SELECT tries, until FROM login_tries WHERE owner_id = ? AND who = ? AND until > ?').bind(OWNER, who, now).first();
+  if (seen?.tries >= MAX_TRIES) return refused(seen);
+  const [, { results: [row] }] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM login_tries WHERE owner_id = ? AND until <= ?').bind(OWNER, now),
+    env.DB.prepare(`INSERT INTO login_tries (who, owner_id, tries, until) VALUES (?,?,1,?)
+      ON CONFLICT (who) DO UPDATE SET tries = tries + 1 RETURNING tries, until`).bind(who, OWNER, now + TRIES_WINDOW_MS),
+  ]);
+  if (row.tries > MAX_TRIES) return refused(row);
+  const ok = !!env.OWNER_PASSWORD && typeof password === 'string' && safeEqual(password, env.OWNER_PASSWORD);
+  if (ok) await env.DB.prepare('DELETE FROM login_tries WHERE owner_id = ? AND who = ?').bind(OWNER, who).run();
+  return { ok };
+}
+
 // ---------- login ----------
 // Each login is a random token in the browser's cookie. The database keeps only its hash.
 const sessionId = async (token) => hex(await crypto.subtle.digest('SHA-256', enc.encode(token)));
@@ -369,20 +404,22 @@ async function currentSession(req, env, now) {
   return { id, renewCookie: touched ? sessionCookie(token) : null };
 }
 
-// Checks the password. Returns the cookie for a new session, or null. The new session replaces the one this browser had.
-async function logIn(env, password, now, old) {
-  if (!env.OWNER_PASSWORD || typeof password !== 'string' || !safeEqual(password, env.OWNER_PASSWORD)) return null;
+// Checks the password. Returns { cookie } for a new session, { waitS } when this address must wait, or {}.
+// The new session replaces the one this browser had.
+async function logIn(req, env, password, now, old) {
+  const { ok, waitS } = await checkPassword(req, env, password, now);
+  if (!ok) return { waitS };
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE owner_id = ? AND (last_used_at <= ? OR id = ?)').bind(OWNER, now - IDLE_S * 1000, old?.id ?? ''),
     env.DB.prepare('INSERT INTO sessions (id, owner_id, created_at, last_used_at) VALUES (?,?,?,?)').bind(await sessionId(token), OWNER, now, now),
   ]);
-  return sessionCookie(token);
+  return { cookie: sessionCookie(token) };
 }
 
 const redirect = (location, cookie) => new Response(null, { status: 303, headers: { location, 'set-cookie': cookie, 'cache-control': 'private, no-store' } });
 
-function loginPage(session, { wrong = false, notice = '' } = {}) {
+function loginPage(session, { wrong = false, notice = '', status = wrong ? 401 : 200 } = {}) {
   const body = session
     ? '<h1>Logged in</h1><form method="post" action="/logout"><button>Log out</button></form>' +
       '<form method="post" action="/logout-all"><p id="all-hint">Lost a device, or changed your password? End every login, including this one.</p>' +
@@ -392,7 +429,10 @@ function loginPage(session, { wrong = false, notice = '' } = {}) {
       (wrong ? '<p id="error" role="alert">Wrong password. Try again.</p>' : '') +
       `<input id="password" name="password" type="password" autocomplete="current-password" required autofocus${wrong ? ' aria-invalid="true" aria-describedby="error"' : ''}>` +
       '<button>Log in</button></form>';
-  return page({ title: session ? 'Logged in' : 'Log in', body, noindex: true, status: wrong ? 401 : 200 });
+  const res = page({ title: session ? 'Logged in' : 'Log in', body, noindex: true, status });
+  // Never inside another website's page, where it could trick the owner into using up their tries.
+  res.headers.set('content-security-policy', "frame-ancestors 'none'");
+  return res;
 }
 
 // The login pages, or null for any other address.
@@ -400,13 +440,25 @@ async function loginRoutes(req, env, path, session, now) {
   if (path === '/login' && (req.method === 'GET' || req.method === 'HEAD')) return loginPage(session);
   if (req.method !== 'POST') return null; // opening a logout address as a link does nothing
   if (path === '/login') {
+    // Browsers name the site a form came from. Another website's form must not use up the owner's tries.
+    const origin = req.headers.get('origin');
+    if (origin !== null && origin !== new URL(req.url).origin) return loginPage(null, { status: 403, notice: 'Please log in from this page.' });
     const form = await req.formData().catch(() => null);
-    const cookie = await logIn(env, form?.get('password'), now, session);
+    const { cookie, waitS } = await logIn(req, env, form?.get('password'), now, session);
+    if (waitS) {
+      const minutes = Math.ceil(waitS / 60);
+      const res = loginPage(null, { status: 429, notice: `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` });
+      res.headers.set('retry-after', String(waitS));
+      return res;
+    }
     return cookie ? redirect('/', cookie) : loginPage(null, { wrong: true });
   }
   if (path === '/api/login') {
+    // Only JSON: a browser won't let another website send that here, so it can't use up the owner's tries.
+    if (!req.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'no' }, 401);
     const body = await req.json().catch(() => null);
-    const cookie = await logIn(env, body?.password, now, session);
+    const { cookie, waitS } = await logIn(req, env, body?.password, now, session);
+    if (waitS) return Response.json({ error: 'too many tries' }, { status: 429, headers: { 'retry-after': String(waitS) } });
     return cookie ? Response.json({ ok: true }, { headers: { 'set-cookie': cookie } }) : json({ error: 'no' }, 401);
   }
   if (path === '/logout' || path === '/logout-all') {
@@ -492,7 +544,8 @@ async function route(req, env, session) {
         '</channel></rss>', { headers: { 'content-type': 'application/rss+xml' } });
   }
   if (parts[1] === 'tag' && parts[2]) {
-    const tag = decodeURIComponent(parts[2]);
+    let tag;
+    try { tag = decodeURIComponent(parts[2]); } catch { return notFound(); }
     return listingPage(env, world, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
   }
   return notFound();

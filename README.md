@@ -6,6 +6,7 @@ A personal site for character art. One owner uploads, visitors only look. What i
 
 - **Log in:** open `/login` on the site and enter the owner password. No page links to it, so bookmark it.
 - **Log out:** open `/login` again. "Log out" ends the login on this device. "Log out on all devices" ends every login.
+- **Too many wrong passwords?** After 5, your network has to wait up to 15 minutes, even with the right password. Browsers that are already logged in keep working.
 - **Lost a device, or changed the password?** Press "Log out on all devices". Changing the password alone does not end existing logins.
 - A login ends by itself after 7 days without use. Closing the browser does not end it.
 - If a private page says "Not found" to you, your login has probably ended. The site gives no hint on purpose.
