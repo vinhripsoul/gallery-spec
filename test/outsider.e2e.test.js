@@ -6,6 +6,7 @@ import {
   BASE, uid, folder, character, outfit, image, getItem, update, shareLink,
   get, expectNotFound, imgSrcs, urlsFor, MIN, now,
 } from './helpers.js';
+import { Browser, formWith, passwordBoxes } from './browser.js';
 
 const PASSWORD = 'test-owner-pw';
 const MADE_UP = '0'.repeat(32);
@@ -16,8 +17,8 @@ async function send(path, { method = 'GET', headers = {}, body, base = BASE } = 
   const r = await fetch(base + path, { method, headers, body, redirect: 'manual' });
   return { status: r.status, headers: r.headers, text: await r.text() };
 }
-const sendJson = (method, path, body, headers = {}) =>
-  send(path, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+const sendJson = (method, path, body, headers = {}, base = BASE) =>
+  send(path, { base, method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
 // A different made-up network address for each test, so one test's wrong guesses never block another's.
 let nextIp = 1;
@@ -93,6 +94,67 @@ describe('Password guessing', () => {
       }
     }
     expect((await tryLogin(PASSWORD, ip)).status).toBe(200);
+  });
+});
+
+describe('Password guessing on the login page', () => {
+  const browserAt = (ip) => Object.assign(new Browser(), { ip });
+  const logInByForm = async (browser, password, at) => browser.press(formWith(await browser.open('/login', { at }), 'Log in'), { password }, { at });
+  // The login form posted straight to the site, as a page on `origin` would make a browser do.
+  const postForm = (password, ip, origin) => send('/login', { method: 'POST', body: new URLSearchParams({ password }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip, ...(origin ? { origin } : {}) } });
+
+  test('After 5 wrong passwords the form says how long to wait, even for the right password, and works again afterwards.', async () => {
+    const browser = browserAt(freshIp());
+    const start = now();
+    for (let i = 0; i < 5; i++) {
+      const res = await logInByForm(browser, `wrong-${i}`, start);
+      expect(res.status).toBe(401);
+      expect(res.text).toContain('Wrong password');
+    }
+    const res = await logInByForm(browser, PASSWORD, start + 5 * MIN);
+    expect(res.status).toBe(429);
+    expect(res.text).toContain('Try again in 10 minutes');
+    expect(res.text).not.toContain('Wrong password');
+    expect(Number(res.headers.get('retry-after'))).toBe(10 * 60);
+    expect(passwordBoxes(res)).toHaveLength(1);
+    expect(browser.cookie).toBeNull();
+    await logInByForm(browser, PASSWORD, start + 15 * MIN);
+    expect(browser.cookie).toBeTruthy();
+  });
+
+  test('The form and the login request share one count.', async () => {
+    const ip = freshIp();
+    await guessWrong(ip, 3);
+    const statuses = [];
+    for (let i = 0; i < 3; i++) statuses.push((await postForm('wrong', ip)).status);
+    expect(statuses).toEqual([401, 401, 429]);
+    expect((await tryLogin(PASSWORD, ip)).status).toBe(429);
+  });
+
+  test("A form on another website is refused and does not use up the owner's tries.", async () => {
+    const ip = freshIp();
+    for (const origin of ['https://evil.example', 'null', 'http://127.0.0.1:1']) {
+      for (let i = 0; i < 2; i++) {
+        const res = await postForm(PASSWORD, ip, origin);
+        expect([res.status, res.headers.get('set-cookie')], origin).toEqual([403, null]);
+      }
+    }
+    expect((await postForm(PASSWORD, ip, BASE)).status).toBe(303);
+  });
+
+  test('Another website cannot show the login page inside its own page.', async () => {
+    for (const res of [await get('/login'), await postForm('wrong', freshIp())]) {
+      expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    }
+  });
+
+  test('A browser that is already logged in keeps working while its address is refused.', async () => {
+    const browser = browserAt(freshIp());
+    await logInByForm(browser, PASSWORD);
+    await guessWrong(browser.ip, 6);
+    const c = await character({ visibility: 'private' });
+    expect((await browser.open(`/c/${c.id}`)).status).toBe(200);
   });
 });
 
@@ -241,14 +303,21 @@ describe('Owner only', () => {
 describe('Run like the live site, without the test clock', () => {
   const port = PORT + 1;
   const base = `http://127.0.0.1:${port}`;
+  const emojiPassword = 'art 🎨 é pass';
   let stop;
-  beforeAll(async () => { stop = await startServer({ port, testClock: false }); }, 100_000);
+  beforeAll(async () => { stop = await startServer({ port, testClock: false, password: emojiPassword }); }, 100_000);
   afterAll(async () => { await stop?.(); }, 20_000);
+
+  test('A password with an emoji works, and a different emoji does not.', async () => {
+    const logIn = async (password) => (await sendJson('POST', '/api/login', { password }, {}, base)).status;
+    expect(await logIn(emojiPassword)).toBe(200);
+    expect(await logIn(emojiPassword.replace('🎨', '🎭'))).toBe(401);
+  });
 
   test('A visitor cannot turn the clock back to revive an expired share link.', async () => {
     const post = (path, body, cookie = '') =>
       send(path, { base, method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
-    const cookie = (await post('/api/login', { password: PASSWORD })).headers.get('set-cookie').split(';')[0];
+    const cookie = (await post('/api/login', { password: emojiPassword })).headers.get('set-cookie').split(';')[0];
     const { id } = JSON.parse((await post('/api/items', { kind: 'character', title: 'Expired' }, cookie)).text);
     const link = async (expires_at) => JSON.parse((await post('/api/links', { item_id: id, expires_at }, cookie)).text).token;
     const [live, expired] = [await link(now() + 5 * MIN), await link(now() - MIN)];

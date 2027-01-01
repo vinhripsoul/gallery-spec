@@ -3,6 +3,8 @@ import { PhotonImage, resize, draw_text, SamplingFilter } from '@cf-wasm/photon'
 
 const OWNER = 'owner'; // single owner for v1; every row still carries owner_id
 const SIGNED_TTL_S = 15 * 60;
+const IDLE_S = 7 * 24 * 60 * 60; // a login ends after this long without use (specs/login-sessions.md)
+const TOUCH_MS = 60_000; // note a login's use at most once a minute, so a page full of images is one write
 const RANK = { public: 0, unlisted: 1, private: 2 };
 const LEVELS = Object.keys(RANK);
 const DISPLAY_W = 1600, THUMB_W = 300;
@@ -16,6 +18,7 @@ const SCHEMA = [
     label TEXT, include_private INTEGER NOT NULL DEFAULT 0, download INTEGER NOT NULL DEFAULT 0, watermark INTEGER NOT NULL DEFAULT 0,
     expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS login_tries (who TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tries INTEGER NOT NULL, until INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL)`,
 ];
 let schemaReady;
 const ensureSchema = (env) => (schemaReady ??= env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s))));
@@ -24,11 +27,12 @@ const ensureSchema = (env) => (schemaReady ??= env.DB.batch(SCHEMA.map((s) => en
 const rid = () => crypto.randomUUID().replaceAll('-', '');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 async function hmac(env, msg) {
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SIGNING_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(msg)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
-const safeEqual = (a, b) => a.length === b.length && [...a].reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
+const safeEqual = (a, b) => a.length === b.length && a.split('').reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
 const clock = (req, env) => (env.ALLOW_TEST_CLOCK === '1' && req.headers.get('x-test-now')) ? Number(req.headers.get('x-test-now')) : Date.now();
 const json = (data, status = 200) => Response.json(data, { status });
 const NOT_FOUND_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>';
@@ -185,17 +189,22 @@ const CSS = [
   `ul.relationships a{font:italic 500 20px/1.3 ${SERIF};color:var(--ink);padding:4px 0;display:inline-block}`,
   'main nav{display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-top:64px;padding-top:20px;border-top:1px solid var(--rule);font-size:12px;letter-spacing:.12em;text-transform:uppercase}',
   'main nav a{padding:8px 0}main nav a[rel=next]{margin-left:auto}',
+  'form{max-width:320px;margin:0 0 32px}form label{display:block;margin-bottom:6px}',
+  'form input{display:block;width:100%;box-sizing:border-box;min-height:44px;padding:8px 12px;border:1px solid var(--muted);border-radius:0;background:var(--wall);color:var(--ink);font:inherit}',
+  'form button{min-height:44px;padding:8px 24px;border:1px solid var(--ink);border-radius:0;background:var(--ink);color:var(--wall);font:inherit;cursor:pointer}',
+  'form button.quiet{background:var(--wall);color:var(--ink)}form button:hover{text-decoration:underline;text-underline-offset:.2em}',
+  'form input+button{margin-top:16px}form p{margin:0 0 12px}form p[role=alert]{font-weight:600}',
   '@media (max-width:600px){ul.grid,ul.gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 16px}ul.grid img,ul.gallery img{border-width:6px}ul.grid span{font-size:19px;margin-top:10px}}',
   '@media (prefers-reduced-motion:reduce){ul.grid img,ul.gallery img{transition:none}}',
 ].join('');
-function page({ title, body, noindex, og = {} }) {
+function page({ title, body, noindex, og = {}, status = 200 }) {
   const robots = noindex ? '<meta name="robots" content="noindex">' : '';
   const ogTags = Object.entries(og).filter(([, v]) => v).map(([k, v]) => `<meta property="og:${k}" content="${esc(v)}">`).join('');
   const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' };
   if (noindex) headers['x-robots-tag'] = 'noindex';
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>${robots}${ogTags}` +
     `<meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head>` +
-    `<body oncontextmenu="return false"><header class="site"><a href="/">The Collection</a></header><main>${body}</main></body></html>`, { headers });
+    `<body oncontextmenu="return false"><header class="site"><a href="/">The Collection</a></header><main>${body}</main></body></html>`, { status, headers });
 }
 const FALLBACK = '/static/fallback-cover.svg';
 const pathFor = (it) => `/${{ folder: 'f', character: 'c', outfit: 'o' }[it.kind]}/${it.id}`;
@@ -337,11 +346,6 @@ async function ownerApi(req, env, url, parts) {
   return json({ error: 'not found' }, 404);
 }
 
-async function isOwner(req, env) {
-  const m = (req.headers.get('cookie') || '').match(/(?:^|;\s*)session=([a-f0-9]+)/);
-  return !!m && safeEqual(m[1], await hmac(env, 'owner-session'));
-}
-
 // ---------- password guessing limit ----------
 const MAX_TRIES = 5, TRIES_WINDOW_MS = 15 * 60_000;
 
@@ -359,8 +363,8 @@ function whoIsTrying(req, env) {
 
 // Checks a password. Each try is counted before the password is looked at, so guesses sent all at once can't slip past.
 // Returns { ok } or, when this address has used up its tries, { ok: false, waitS }.
-async function checkPassword(req, env, password) {
-  const now = clock(req, env), who = await whoIsTrying(req, env);
+async function checkPassword(req, env, password, now) {
+  const who = await whoIsTrying(req, env);
   const refused = (r) => ({ ok: false, waitS: Math.ceil((r.until - now) / 1000) });
   // Already refused: answer without writing, so a flood of tries can't eat the database's daily writes.
   const seen = await env.DB.prepare('SELECT tries, until FROM login_tries WHERE owner_id = ? AND who = ? AND until > ?').bind(OWNER, who, now).first();
@@ -376,75 +380,163 @@ async function checkPassword(req, env, password) {
   return { ok };
 }
 
+// ---------- login ----------
+// Each login is a random token in the browser's cookie. The database keeps only its hash.
+const sessionId = async (token) => hex(await crypto.subtle.digest('SHA-256', enc.encode(token)));
+const sessionCookie = (token, maxAge = IDLE_S) => `session=${token}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax; Path=/`;
+const CLEAR_COOKIE = sessionCookie('', 0);
+
+// The working session this request carries, or null. Being used pushes its end back.
+async function currentSession(req, env, now) {
+  const token = (req.headers.get('cookie') || '').match(/(?:^|;\s*)session=([a-f0-9]+)/)?.[1];
+  if (!token) return null;
+  const id = await sessionId(token);
+  const row = await env.DB.prepare('SELECT last_used_at FROM sessions WHERE owner_id = ? AND id = ?').bind(OWNER, id).first();
+  if (!row || now - row.last_used_at >= IDLE_S * 1000) return null;
+  const touched = now - row.last_used_at >= TOUCH_MS;
+  if (touched) await env.DB.prepare('UPDATE sessions SET last_used_at = MAX(last_used_at, ?) WHERE owner_id = ? AND id = ?').bind(now, OWNER, id).run();
+  return { id, renewCookie: touched ? sessionCookie(token) : null };
+}
+
+// Checks the password. Returns { cookie } for a new session, { waitS } when this address must wait, or {}.
+// The new session replaces the one this browser had.
+async function logIn(req, env, password, now, old) {
+  const { ok, waitS } = await checkPassword(req, env, password, now);
+  if (!ok) return { waitS };
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE owner_id = ? AND (last_used_at <= ? OR id = ?)').bind(OWNER, now - IDLE_S * 1000, old?.id ?? ''),
+    env.DB.prepare('INSERT INTO sessions (id, owner_id, created_at, last_used_at) VALUES (?,?,?,?)').bind(await sessionId(token), OWNER, now, now),
+  ]);
+  return { cookie: sessionCookie(token) };
+}
+
+const redirect = (location, cookie) => new Response(null, { status: 303, headers: { location, 'set-cookie': cookie, 'cache-control': 'private, no-store' } });
+
+function loginPage(session, { wrong = false, notice = '', status = wrong ? 401 : 200 } = {}) {
+  const body = session
+    ? '<h1>Logged in</h1><form method="post" action="/logout"><button>Log out</button></form>' +
+      '<form method="post" action="/logout-all"><p id="all-hint">Lost a device, or changed your password? End every login, including this one.</p>' +
+      '<button class="quiet" aria-describedby="all-hint">Log out on all devices</button></form>'
+    // The page blocks right-click; the form lets it through so a password can be pasted.
+    : `<h1>Log in</h1><form method="post" action="/login" oncontextmenu="event.stopPropagation()">${notice && `<p role="alert">${notice}</p>`}<label for="password">Password</label>` +
+      (wrong ? '<p id="error" role="alert">Wrong password. Try again.</p>' : '') +
+      `<input id="password" name="password" type="password" autocomplete="current-password" required autofocus${wrong ? ' aria-invalid="true" aria-describedby="error"' : ''}>` +
+      '<button>Log in</button></form>';
+  const res = page({ title: session ? 'Logged in' : 'Log in', body, noindex: true, status });
+  // Never inside another website's page, where it could trick the owner into using up their tries.
+  res.headers.set('content-security-policy', "frame-ancestors 'none'");
+  return res;
+}
+
+// The login pages, or null for any other address.
+async function loginRoutes(req, env, path, session, now) {
+  if (path === '/login' && (req.method === 'GET' || req.method === 'HEAD')) return loginPage(session);
+  if (req.method !== 'POST') return null; // opening a logout address as a link does nothing
+  if (path === '/login') {
+    // Browsers name the site a form came from. Another website's form must not use up the owner's tries.
+    const origin = req.headers.get('origin');
+    if (origin !== null && origin !== new URL(req.url).origin) return loginPage(null, { status: 403, notice: 'Please log in from this page.' });
+    const form = await req.formData().catch(() => null);
+    const { cookie, waitS } = await logIn(req, env, form?.get('password'), now, session);
+    if (waitS) {
+      const minutes = Math.ceil(waitS / 60);
+      const res = loginPage(null, { status: 429, notice: `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` });
+      res.headers.set('retry-after', String(waitS));
+      return res;
+    }
+    return cookie ? redirect('/', cookie) : loginPage(null, { wrong: true });
+  }
+  if (path === '/api/login') {
+    // Only JSON: a browser won't let another website send that here, so it can't use up the owner's tries.
+    if (!req.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'no' }, 401);
+    const body = await req.json().catch(() => null);
+    const { cookie, waitS } = await logIn(req, env, body?.password, now, session);
+    if (waitS) return Response.json({ error: 'too many tries' }, { status: 429, headers: { 'retry-after': String(waitS) } });
+    return cookie ? Response.json({ ok: true }, { headers: { 'set-cookie': cookie } }) : json({ error: 'no' }, 401);
+  }
+  if (path === '/logout' || path === '/logout-all') {
+    // No session: change nothing and leave the cookie alone. This is also how a form on another website arrives.
+    if (!session) return loginPage(null, { notice: path === '/logout-all' ? 'This device was already logged out, so no other device was logged out. Log in and press the button again.' : '' });
+    if (path === '/logout') await env.DB.prepare('DELETE FROM sessions WHERE owner_id = ? AND id = ?').bind(OWNER, session.id).run();
+    else await env.DB.prepare('DELETE FROM sessions WHERE owner_id = ?').bind(OWNER).run();
+    return redirect('/login', CLEAR_COOKIE);
+  }
+  return null;
+}
+
 // ---------- router ----------
 export default {
   async fetch(req, env) {
     await ensureSchema(env);
-    const url = new URL(req.url);
-    let parts = url.pathname.split('/');
-    const owner = await isOwner(req, env);
-
-    if (url.pathname === '/api/login' && req.method === 'POST') {
-      // Only JSON: a browser won't let another website send that here, so it can't use up the owner's tries.
-      if (!req.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'no' }, 401);
-      const { ok, waitS } = await checkPassword(req, env, (await req.json().catch(() => null))?.password);
-      if (waitS) return Response.json({ error: 'too many tries' }, { status: 429, headers: { 'retry-after': String(waitS) } });
-      if (!ok) return json({ error: 'no' }, 401);
-      return new Response('{"ok":true}', { headers: { 'content-type': 'application/json',
-        'set-cookie': `session=${await hmac(env, 'owner-session')}; HttpOnly; Secure; SameSite=Lax; Path=/` } });
+    const session = await currentSession(req, env, clock(req, env));
+    const res = await route(req, env, session);
+    if (session?.renewCookie && !res.headers.has('set-cookie')) {
+      res.headers.set('set-cookie', session.renewCookie);
+      res.headers.set('cache-control', 'private, no-store'); // a cache must never hand the owner's cookie to someone else
     }
-    if (parts[1] === 'api') return owner ? ownerApi(req, env, url, parts) : json({ error: 'login required' }, 401);
-    if (req.method !== 'GET' && req.method !== 'HEAD') return notFound();
-    if (url.pathname === FALLBACK) {
-      return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="100%" height="100%" fill="#f3f1ee"/></svg>',
-        { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
-    }
-
-    const world = await loadWorld(env);
-    if (parts[1] === 'i') return serveImage(req, env, url, world, owner, parts[2], parts[3]);
-
-    const now = clock(req, env);
-    let viewer = owner ? { kind: 'owner', now } : { kind: 'visitor', now };
-    let base = '';
-    if (parts[1] === 's') {
-      const link = await loadLink(env, 'token', parts[2] || '');
-      if (!linkLive(link, now)) return notFound();
-      viewer = { kind: 'link', link, now };
-      base = `/s/${link.token}`;
-      parts = ['', ...parts.slice(3)];
-    }
-
-    const kind = { f: 'folder', c: 'character', o: 'outfit' }[parts[1]];
-    if (kind && parts.length === 3) {
-      const it = world.byId.get(parts[2]);
-      if (!it || it.kind !== kind || !canSee(world, viewer, it.id)) return notFound();
-      return renderItemPage(env, world, viewer, base, it);
-    }
-    if (base) return notFound(); // share links open item pages only
-
-    const origin = url.origin;
-    const pubChars = publicCharacters(world);
-    switch (url.pathname) {
-      case '/': return listingPage(env, world, 'Gallery', pubChars);
-      case '/search': {
-        const q = (url.searchParams.get('q') || '').toLowerCase();
-        return listingPage(env, world, 'Search', q ? pubChars.filter((c) => c.title.toLowerCase().includes(q)) : []);
-      }
-      case '/sitemap.xml': {
-        const pub = world.all.filter((it) => it.kind !== 'image' && canSee(world, { kind: 'visitor' }, it.id));
-        return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
-          pub.map((it) => `<url><loc>${esc(origin + pathFor(it))}</loc></url>`).join('') + '</urlset>', { headers: { 'content-type': 'application/xml' } });
-      }
-      case '/rss.xml':
-        return new Response(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Gallery</title><link>${esc(origin)}/</link>` +
-          pubChars.map((c) => `<item><title>${esc(c.title)}</title><link>${esc(origin + pathFor(c))}</link></item>`).join('') +
-          '</channel></rss>', { headers: { 'content-type': 'application/rss+xml' } });
-    }
-    if (parts[1] === 'tag' && parts[2]) {
-      let tag;
-      try { tag = decodeURIComponent(parts[2]); } catch { return notFound(); }
-      return listingPage(env, world, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
-    }
-    return notFound();
+    return res;
   },
 };
+
+async function route(req, env, session) {
+  const url = new URL(req.url);
+  let parts = url.pathname.split('/');
+  const owner = !!session;
+
+  const login = await loginRoutes(req, env, url.pathname, session, clock(req, env));
+  if (login) return login;
+  if (parts[1] === 'api') return owner ? ownerApi(req, env, url, parts) : json({ error: 'login required' }, 401);
+  if (req.method !== 'GET' && req.method !== 'HEAD') return notFound();
+  if (url.pathname === FALLBACK) {
+    return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="100%" height="100%" fill="#f3f1ee"/></svg>',
+      { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
+  }
+
+  const world = await loadWorld(env);
+  if (parts[1] === 'i') return serveImage(req, env, url, world, owner, parts[2], parts[3]);
+
+  const now = clock(req, env);
+  let viewer = owner ? { kind: 'owner', now } : { kind: 'visitor', now };
+  let base = '';
+  if (parts[1] === 's') {
+    const link = await loadLink(env, 'token', parts[2] || '');
+    if (!linkLive(link, now)) return notFound();
+    viewer = { kind: 'link', link, now };
+    base = `/s/${link.token}`;
+    parts = ['', ...parts.slice(3)];
+  }
+
+  const kind = { f: 'folder', c: 'character', o: 'outfit' }[parts[1]];
+  if (kind && parts.length === 3) {
+    const it = world.byId.get(parts[2]);
+    if (!it || it.kind !== kind || !canSee(world, viewer, it.id)) return notFound();
+    return renderItemPage(env, world, viewer, base, it);
+  }
+  if (base) return notFound(); // share links open item pages only
+
+  const origin = url.origin;
+  const pubChars = publicCharacters(world);
+  switch (url.pathname) {
+    case '/': return listingPage(env, world, 'Gallery', pubChars);
+    case '/search': {
+      const q = (url.searchParams.get('q') || '').toLowerCase();
+      return listingPage(env, world, 'Search', q ? pubChars.filter((c) => c.title.toLowerCase().includes(q)) : []);
+    }
+    case '/sitemap.xml': {
+      const pub = world.all.filter((it) => it.kind !== 'image' && canSee(world, { kind: 'visitor' }, it.id));
+      return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
+        pub.map((it) => `<url><loc>${esc(origin + pathFor(it))}</loc></url>`).join('') + '</urlset>', { headers: { 'content-type': 'application/xml' } });
+    }
+    case '/rss.xml':
+      return new Response(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Gallery</title><link>${esc(origin)}/</link>` +
+        pubChars.map((c) => `<item><title>${esc(c.title)}</title><link>${esc(origin + pathFor(c))}</link></item>`).join('') +
+        '</channel></rss>', { headers: { 'content-type': 'application/rss+xml' } });
+  }
+  if (parts[1] === 'tag' && parts[2]) {
+    let tag;
+    try { tag = decodeURIComponent(parts[2]); } catch { return notFound(); }
+    return listingPage(env, world, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
+  }
+  return notFound();
+}

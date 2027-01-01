@@ -1,6 +1,6 @@
 // Starts the real app with `wrangler dev` (local D1 and R2, fresh state each run).
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,15 +15,17 @@ function stop(proc) {
 }
 
 // `testClock: false` starts the app the way the live site runs: a visitor's `x-test-now` header must do nothing.
-export async function startServer({ port = PORT, testClock = true } = {}) {
+export async function startServer({ port = PORT, testClock = true, password = 'test-owner-pw' } = {}) {
   // Every request has a timeout: a half-dead old server can accept a connection and never answer.
   const ping = () => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) });
   const inUse = `port ${port} is already in use by an old test server. Restart the PC, or stop the process listening on ${port}.`;
   try { await ping(); throw new Error(inUse); }
   catch (e) { if (e.message === inUse || e.name === 'TimeoutError') throw new Error(inUse); }
   const state = mkdtempSync(join(tmpdir(), 'gallery-test-'));
+  const vars = join(state, 'vars.env'); // a file, because a command line can garble emoji on Windows
+  writeFileSync(vars, `OWNER_PASSWORD="${password}"\n`);
   const proc = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--persist-to', state,
-    '--var', 'OWNER_PASSWORD:test-owner-pw', '--var', 'SIGNING_SECRET:test-signing-secret',
+    '--env-file', vars, '--var', 'SIGNING_SECRET:test-signing-secret',
     ...(testClock ? ['--var', 'ALLOW_TEST_CLOCK:1'] : []), '--show-interactive-dev-session=false'],
     { stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', shell: process.platform === 'win32', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
