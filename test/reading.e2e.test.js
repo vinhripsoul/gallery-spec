@@ -46,4 +46,16 @@ describe('Readable pages', () => {
     await outfit({ parent: c.id, visibility: 'private' });
     expect((await get(pageOf(c))).text).not.toContain('class="outfits"');
   });
+
+  // Safari with VoiceOver stops saying "list, 3 items" when a list has no bullets, unless the list says what it is.
+  test('R6. Every list without bullets still tells screen readers it is a list.', async () => {
+    const f = await folder({ visibility: 'public' });
+    const c = await character({ parent: f.id, visibility: 'public' });
+    await image({ parent: c.id, visibility: 'public' });
+    await relate(c.id, (await character({ visibility: 'public' })).id, 'sister');
+    for (const [path, kinds] of [['/', ['grid']], [`/f/${f.id}`, ['grid']], [pageOf(c), ['gallery', 'relationships']]]) {
+      const lists = [...(await get(path)).text.matchAll(/<ul\b[^>]*>/g)].map((m) => m[0]);
+      expect(lists, path).toEqual(kinds.map((k) => `<ul class="${k}" role="list">`));
+    }
+  });
 });
