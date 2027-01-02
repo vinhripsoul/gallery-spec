@@ -9,7 +9,7 @@ Spec is SPEC.md. Where this file and the spec differ, the spec wins.
 - Before the first draft of any page design, load `research-driven-design` and `impeccable`.
 - For a test run on the owner's PC, send one command to paste. Don't ask for folder access.
 - Before offering options for a new feature, ask the owner to describe what they picture.
-- Collect approvals and ask for them together at the end. Interrupt only when all work is blocked.
+- Collect approvals and ask for them together at the end. Interrupt only when all work is blocked. Anything under Safety or Ask first still waits for their yes before it is done.
 
 ## Commands
 - Dev: `npm run dev` (runs `wrangler dev`, local D1 and R2)
