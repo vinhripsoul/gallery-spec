@@ -54,6 +54,10 @@ A change is done when all of these are true. If any is missing, say "not done" a
 - Every new surface that lists or names content gets a leak test.
 - After any change to pages, images, links or login, run the access-reviewer subagent and fix what it finds before reporting done.
 
+## Skills in this project
+- `release`: use to put the current gallery code live on the production site.
+- `fixing-bugs`: use when the gallery does something wrong, instead of any general debugging or test-first skill.
+
 ## Ask first
 - Anything that changes who can see what, or share-link defaults
 - Anything that touches stored originals or bucket access
