@@ -10,7 +10,7 @@ When you are logged in, private and unlisted things look exactly like public one
 
 Only what you see while logged in. Nobody gains or loses access to anything.
 
-- **B1.** On a private or unlisted page, a line under the name says which it is and who can see it: "Private: only you can see this" or "Unlisted: only people with a share link can see this".
+- **B1.** On a private or unlisted page, a line under the name says which it is and who can see it: "Private: only you, and share links set to include private items" or "Unlisted: only you, and people with a share link".
 - **B2.** If the page is hidden because of a folder or character above it, the line also says so: because "Sample cast" is private.
 - **B3.** In a folder, each hidden item has "Private" or "Unlisted" under its name.
 - **B4.** On a character page, an outfit or picture has a label only when it is stricter than the page around it.
