@@ -66,3 +66,7 @@ A change is done when all of these are true. If any is missing, say "not done" a
 - New dependencies or a hosting change
 - Migrations on existing data
 - Anything under SPEC "Do not want" or "Out of scope for v1"
+
+## Delegating
+- Use a tool or skill when a single defined action is needed; you stay responsible for the result.
+- Use a subagent when a whole judgment is needed, such as a review or a research question. Give it the full goal, what is already ruled out and the form of the answer. Subagents report back to you and do not hand off to each other.
