@@ -1,6 +1,6 @@
 # Wall rows that fit their pictures
 
-Status: **draft, waiting for the owner's yes.** Each numbered line becomes one test in test/picture-shapes.e2e.test.js.
+Status: **draft, waiting for the owner's yes.** Each numbered line becomes one test in test/picture-shapes.e2e.test.js, except P4.
 
 ## Why
 
@@ -18,7 +18,7 @@ The site notes each picture's width and height when it is uploaded, and the page
 ### Using it on the page
 
 - **P3.** On a character or outfit page, each picture with a saved shape tells the browser its shape before it loads, so the page does not jump.
-- **P4.** A row of only wide pictures is as tall as its tallest picture, with no extra space above or below. Tall pictures keep the size they have today. (Checked in a real browser.)
+- **P4.** A row of only wide pictures is as tall as its tallest picture, with no extra space above or below. Tall pictures keep the size they have today. (Checked by hand in a real browser. An automatic test would need a new dependency.)
 - **P5.** A picture without a saved shape looks exactly as it does today.
 - **P6.** Share links show the same shapes, including links with a watermark.
 

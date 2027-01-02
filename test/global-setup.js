@@ -37,13 +37,18 @@ export async function startServer({ port = PORT, testClock = true, password = 't
     if (Date.now() > deadline || proc.exitCode !== null) { stop(proc); throw new Error('wrangler dev did not start:\n' + log); }
     await new Promise((r) => setTimeout(r, 300));
   }
-  return async () => {
+  const shutDown = async () => {
     stop(proc);
     if (proc.exitCode === null) await new Promise((r) => { proc.once('exit', r); setTimeout(r, 5000); });
     // Leftover temp files are harmless; a slow file release must not fail a passing run.
     try { rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
     catch (e) { console.warn(`Could not remove test state folder ${state}: ${e.code}`); }
   };
+  return Object.assign(shutDown, { state });
 }
 
-export default () => startServer();
+export default async (project) => {
+  const shutDown = await startServer();
+  project.provide('state', shutDown.state); // where the test database lives
+  return shutDown;
+};

@@ -62,8 +62,8 @@ export function png(w = 400, h = 300) {
   ]));
 }
 
-export async function image({ parent, visibility, title = uid('img-') } = {}) {
-  const bytes = png();
+export async function image({ parent, visibility, title = uid('img-'), size = [] } = {}) {
+  const bytes = png(...size);
   const q = new URLSearchParams({ parent_id: parent, title });
   if (visibility) q.set('visibility', visibility);
   const { id } = await api('POST', `/api/images?${q}`, bytes, { 'content-type': 'image/png' });
