@@ -16,7 +16,7 @@ Only what you see while logged in. Nobody gains or loses access to anything.
 - **B4.** On a character page, an outfit or picture has a label only when it is stricter than the page around it.
 - **B5.** Public things have no label.
 - **B6.** A visitor or share-link viewer never sees a label, on any page, even for things their link lets them open.
-- **B7.** Right-click works for you while you are logged in. It stays blocked for visitors. ([SPEC section 2](../SPEC.md): blocking is "off for the owner".)
+- **B7.** Right-click works for you while you are logged in. It stays blocked for visitors, and on the Not found page, which must be the same for everyone. ([SPEC section 2](../SPEC.md): blocking is "off for the owner".)
 
 A label is an icon and a word, never color alone. It always shows the real, strictest visibility, from the one visibility function.
 
