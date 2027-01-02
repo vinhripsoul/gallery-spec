@@ -90,10 +90,18 @@ In the production account, make a deploy-only token: My Profile > API Tokens > C
    `.claude/settings.json` also blanks the token for every command Claude runs in this project.
 
 ## 8. Deploying (every release)
-First merge the PR on GitHub, then on your PC run `git checkout main` and `git pull`. Say "release" to Claude to run the checks and get a summary first. The deploy itself is yours to run, in your own PowerShell window:
+First merge the PR on GitHub, then on your PC run `git checkout main` and `git pull`. Say "release" to Claude to run the checks and get a summary first. The deploy itself is yours to run, in your own PowerShell window. Paste these one at a time, and wait for each to finish before the next.
+
+First, run this exactly as written. It asks for `Cloudflare token:`. Paste the token from your password manager there and press Enter:
 ```
 $env:CLOUDFLARE_API_TOKEN = Read-Host 'Cloudflare token'
+```
+Then deploy. Near the end you should see a list of PASS lines and "Live check passed.":
+```
 npm run deploy
+```
+Last, whether the deploy worked or not, clear the token from this window. It prints nothing:
+```
 Remove-Item Env:CLOUDFLARE_API_TOKEN
 ```
 `npm run deploy` always:

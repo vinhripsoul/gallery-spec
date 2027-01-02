@@ -2,6 +2,15 @@
 
 Spec is SPEC.md. Where this file and the spec differ, the spec wins.
 
+## Working with the owner
+- Before telling the owner what a page or command will show, open or run it. If you can't, say you haven't seen it.
+- Give the owner PowerShell commands one per code block. Say what to replace and what they should see.
+- Put every open question in the message, never only in a file. Use plain words, and give your recommendation and why it beats the alternative.
+- Before the first draft of any page design, load `research-driven-design` and `impeccable`.
+- For a test run on the owner's PC, send one command to paste. Don't ask for folder access.
+- Before offering options for a new feature, ask the owner to describe what they picture.
+- Collect approvals and ask for them together at the end. Interrupt only when all work is blocked. Anything under Safety or Ask first still waits for their yes before it is done.
+
 ## Commands
 - Dev: `npm run dev` (runs `wrangler dev`, local D1 and R2)
 - Test: `npm test`
