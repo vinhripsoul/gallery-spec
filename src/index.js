@@ -35,8 +35,9 @@ async function hmac(env, msg) {
 const safeEqual = (a, b) => a.length === b.length && a.split('').reduce((d, c, i) => d | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
 const clock = (req, env) => (env.ALLOW_TEST_CLOCK === '1' && req.headers.get('x-test-now')) ? Number(req.headers.get('x-test-now')) : Date.now();
 const json = (data, status = 200) => Response.json(data, { status });
-const NOT_FOUND_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>';
-const notFound = () => new Response(NOT_FOUND_HTML, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'x-robots-tag': 'noindex', 'cache-control': 'no-store' } });
+// One fixed answer for every hidden or made-up address, so it must never depend on the request.
+const notFoundHtml = () => pageHtml({ title: 'Not found', noindex: true, body: '<h1>Not found</h1><p class="lead">There is nothing at this address. Check the link for a typo, or ask whoever sent it for a new one.</p><p class="links"><a href="/">Go to the gallery</a></p>' });
+const notFound = () => new Response(notFoundHtml(), { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'x-robots-tag': 'noindex', 'cache-control': 'no-store' } });
 
 // ---------- data ----------
 async function loadWorld(env) {
@@ -163,52 +164,97 @@ const CSS = [
   ':root{--wall:#fff;--mat:#f3f1ee;--ink:#1c1c1c;--muted:#595959;--rule:#e3e3e3;--frame:#d6d3ce;color-scheme:light}',
   'img{-webkit-user-drag:none;user-select:none}',
   'html{-webkit-text-size-adjust:100%}',
-  'body{margin:0;background:var(--wall);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}',
+  // Sizes are rem so the browser's own text-size setting works. Nothing is smaller than 1rem.
+  'body{margin:0;background:var(--wall);color:var(--ink);font:1rem/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}',
   '::selection{background:var(--ink);color:var(--wall)}',
-  'a{color:inherit;text-decoration:none;text-underline-offset:.2em;text-decoration-thickness:1px}',
-  'a:hover{text-decoration:underline}',
-  ':focus-visible{outline:2px solid var(--ink);outline-offset:4px}',
+  'a{color:inherit;text-underline-offset:.25em;text-decoration-thickness:1px;text-decoration-color:var(--muted)}',
+  'a:hover{text-decoration-thickness:2px;text-decoration-color:currentColor}',
+  ':focus-visible{outline:3px solid var(--ink);outline-offset:4px}',
   'header.site,main{width:min(1056px,100% - 2*clamp(16px,4vw,32px));margin:0 auto}',
-  'header.site{padding:clamp(20px,4vw,36px) 0 16px;border-bottom:1px solid var(--rule)}',
-  `header.site a{display:inline-block;padding:4px 0;font:600 clamp(18px,2.4vw,24px)/1.2 ${SERIF};letter-spacing:.08em;text-transform:uppercase}`,
+  'header.site{padding:clamp(16px,3vw,28px) 0 12px;border-bottom:1px solid var(--rule)}',
+  `header.site a{display:inline-block;padding:8px 0;font:600 clamp(1.125rem,2.4vw,1.5rem)/1.2 ${SERIF};letter-spacing:.08em;text-transform:uppercase;text-decoration:none}`,
+  'header.site a:hover{text-decoration:underline}',
   'main{padding:clamp(24px,5vw,48px) 0 96px}',
-  `h1,h2{font-family:${SERIF};font-weight:600;line-height:1.1;text-wrap:balance;letter-spacing:-.01em}`,
-  'h1{font-size:clamp(34px,6vw,56px);margin:0 0 clamp(24px,4vw,40px)}h1+p{margin-top:-12px!important}',
-  'h2{font-size:clamp(24px,3vw,30px);margin:64px 0 20px}',
-  'main>p{margin:0 0 32px;color:var(--muted);font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-variant-numeric:tabular-nums}',
-  'main>p a{display:inline-block;padding:4px 0;margin-right:12px}',
-  'ul.grid,ul.gallery{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:48px clamp(24px,4vw,48px)}',
-  'ul.grid:empty::before,ul.gallery:empty::before{content:"Nothing on this wall yet.";grid-column:1/-1;color:var(--muted);font-style:italic}',
-  'ul.grid a{display:block}',
-  'ul.grid img,ul.gallery img{display:block;width:100%;aspect-ratio:4/5;background:var(--mat);border:12px solid var(--wall);outline:1px solid var(--frame);box-sizing:border-box;box-shadow:0 10px 24px -14px rgba(0,0,0,.35);transition:box-shadow .3s cubic-bezier(.2,.8,.2,1)}',
-  'ul.grid img{object-fit:cover}',
-  // Art keeps its whole composition: no cropping on gallery walls.
-  'ul.gallery img{object-fit:contain}',
-  'ul.grid a:hover img,ul.gallery a:hover img{box-shadow:0 18px 36px -16px rgba(0,0,0,.45)}',
-  `ul.grid span{display:block;margin-top:14px;font:italic 500 22px/1.25 ${SERIF}}`,
-  'ul.grid a:hover{text-decoration:none}ul.grid a:hover span{text-decoration:underline}',
-  'ul.gallery li>a[download]{display:inline-block;margin-top:10px;padding:4px 0;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}',
-  'ul.relationships{list-style:none;margin:64px 0 0;padding:20px 0 0;border-top:1px solid var(--rule);display:flex;flex-wrap:wrap;gap:8px 32px;color:var(--muted)}',
-  `ul.relationships a{font:italic 500 20px/1.3 ${SERIF};color:var(--ink);padding:4px 0;display:inline-block}`,
-  'main nav{display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-top:64px;padding-top:20px;border-top:1px solid var(--rule);font-size:12px;letter-spacing:.12em;text-transform:uppercase}',
-  'main nav a{padding:8px 0}main nav a[rel=next]{margin-left:auto}',
-  'form{max-width:320px;margin:0 0 32px}form label{display:block;margin-bottom:6px}',
+  `h1,h2{font-family:${SERIF};font-weight:600;line-height:1.15;text-wrap:balance}`,
+  'h1{font-size:clamp(2.125rem,6vw,3.5rem);margin:0 0 clamp(20px,3vw,32px)}',
+  'h2{font-size:clamp(1.5rem,3vw,1.875rem);margin:64px 0 20px}h2 a{display:inline-block;padding:4px 0}',
+  'p{max-width:65ch;margin:0 0 20px}',
+  'p[data-count],p.empty,p.lead{color:var(--muted);font-size:1.125rem}',
+  // Links that stand alone get a full fingertip of height.
+  'p.links{display:flex;flex-wrap:wrap;gap:0 24px;margin:-12px 0 20px}',
+  'p.links a,main nav a,ul.relationships a,ul.gallery a[download]{display:inline-flex;align-items:center;min-height:44px}',
+  'ul{list-style:none;margin:0;padding:0}',
+  'ul.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:48px clamp(24px,4vw,48px)}',
+  'ul.grid a{display:block;text-decoration:none}',
+  'img{display:block;box-sizing:border-box;background:var(--mat);border:12px solid var(--wall);outline:1px solid var(--frame);box-shadow:0 10px 24px -14px rgba(0,0,0,.35);transition:box-shadow .3s cubic-bezier(.2,.8,.2,1)}',
+  // Covers are cropped to one shape; keep the top, where faces are.
+  'ul.grid img{width:100%;aspect-ratio:4/5;object-fit:cover;object-position:50% 20%}',
+  'a:hover>img{box-shadow:0 18px 36px -16px rgba(0,0,0,.45)}',
+  `ul.grid .name{display:block;margin-top:14px;font:600 1.25rem/1.3 ${SERIF}}`,
+  'ul.grid a:hover .name{text-decoration:underline}',
+  // The owner's labels.
+  '.vis{display:inline-flex;align-items:center;gap:8px}.vis svg{flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}',
+  'h1+.vis{display:flex;width:fit-content;border:1px solid var(--muted);padding:8px 14px;margin:0 0 24px}h2+.vis{margin:-12px 0 16px}ul.grid .vis{margin-top:4px}',
+  // Gallery walls: every frame fits its own picture, hung on one centre line. The row height is fixed, so pages don't jump while art loads.
+  'ul.gallery,div.outfits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:48px}',
+  'ul.gallery{--hang:352px}',
+  'ul.gallery li{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:var(--hang)}',
+  'ul.gallery li>a:first-child{display:block;max-width:100%}',
+  'ul.gallery img{max-width:100%;max-height:var(--hang);width:auto;height:auto}',
+  'div.under{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;margin-top:8px}ul.gallery li:has(div.under){min-height:calc(var(--hang) + 52px)}',
+  // Outfits with one picture share a row instead of leaving most of it empty.
+  'div.outfits{margin-top:64px;gap:64px 48px}div.outfits h2{margin-top:0}',
+  'div.outfits section{grid-column:1/-1;min-width:0}',
+  'div.outfits section:has(li:only-child){grid-column:auto}section ul.gallery:has(li:only-child){display:block}',
+  'section ul.gallery li:only-child{justify-content:flex-start}',
+  'ul.relationships{display:flex;flex-wrap:wrap;gap:4px 40px}ul.relationships li{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;color:var(--muted)}',
+  `ul.relationships a{font:600 1.25rem/1.3 ${SERIF};color:var(--ink)}`,
+  'main nav{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px 32px;margin-top:64px;padding-top:20px;border-top:1px solid var(--rule);font-size:1.125rem}',
+  'main nav a[rel=next]{margin-left:auto}',
+  'form{max-width:320px;margin:0 0 32px}form label{display:block;margin-bottom:6px;font-weight:600}',
   'form input{display:block;width:100%;box-sizing:border-box;min-height:44px;padding:8px 12px;border:1px solid var(--muted);border-radius:0;background:var(--wall);color:var(--ink);font:inherit}',
   'form button{min-height:44px;padding:8px 24px;border:1px solid var(--ink);border-radius:0;background:var(--ink);color:var(--wall);font:inherit;cursor:pointer}',
   'form button.quiet{background:var(--wall);color:var(--ink)}form button:hover{text-decoration:underline;text-underline-offset:.2em}',
-  'form input+button{margin-top:16px}form p{margin:0 0 12px}form p[role=alert]{font-weight:600}',
-  '@media (max-width:600px){ul.grid,ul.gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 16px}ul.grid img,ul.gallery img{border-width:6px}ul.grid span{font-size:19px;margin-top:10px}}',
-  '@media (prefers-reduced-motion:reduce){ul.grid img,ul.gallery img{transition:none}}',
+  'form input+button{margin-top:20px}form p{margin:0 0 12px}form p[role=alert]{margin:8px 0 16px;font-weight:600}',
+  '@media (max-width:860px){ul.gallery,div.outfits{grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 24px}ul.gallery{--hang:min(352px,62vw)}}',
+  '@media (max-width:600px){ul.grid{grid-template-columns:repeat(2,minmax(0,1fr))}ul.grid,ul.gallery{gap:28px 16px}div.outfits{gap:40px 16px}img{border-width:6px}ul.grid .name{margin-top:10px}h2{margin-top:48px}div.outfits,main nav{margin-top:48px}}',
+  '@media (prefers-reduced-motion:reduce){img{transition:none}}',
 ].join('');
-function page({ title, body, noindex, og = {}, status = 200 }) {
+function pageHtml({ title, body, noindex, og = {}, owner = false }) {
   const robots = noindex ? '<meta name="robots" content="noindex">' : '';
   const ogTags = Object.entries(og).filter(([, v]) => v).map(([k, v]) => `<meta property="og:${k}" content="${esc(v)}">`).join('');
-  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' };
-  if (noindex) headers['x-robots-tag'] = 'noindex';
-  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>${robots}${ogTags}` +
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>${robots}${ogTags}` +
     `<meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head>` +
-    `<body oncontextmenu="return false"><header class="site"><a href="/">The Collection</a></header><main>${body}</main></body></html>`, { status, headers });
+    `<body${owner ? '' : ' oncontextmenu="return false"'}><header class="site"><a href="/">The Collection</a></header><main>${body}</main></body></html>`;
 }
+function page({ status = 200, ...parts }) {
+  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' };
+  if (parts.noindex) headers['x-robots-tag'] = 'noindex';
+  return new Response(pageHtml(parts), { status, headers });
+}
+// Owner-only labels (specs/owner-labels.md). Nobody but the owner gets one, whatever a share link opens.
+const LABEL = {
+  private: { word: 'Private', who: 'only you, and share links set to include private items', icon: '<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>' },
+  unlisted: { word: 'Unlisted', who: 'only you, and people with a share link', icon: '<path d="M10 14a4 4 0 0 0 6 .4l2.6-2.6a4 4 0 0 0-5.7-5.7l-1.3 1.3M14 10a4 4 0 0 0-6-.4l-2.6 2.6a4 4 0 0 0 5.7 5.7l1.3-1.3"/>' },
+};
+function labelHtml(viewer, level, detail = '') {
+  if (viewer.kind !== 'owner' || level === 'public') return '';
+  const { word, icon } = LABEL[level];
+  return `<span class="vis"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">${icon}</svg><span><b>${word}</b>${esc(detail)}</span></span>`;
+}
+function pageLabel(world, viewer, it) {
+  const level = effectiveVisibility(world, it.id);
+  if (level === 'public') return '';
+  const cause = it.visibility === level ? null : ancestry(world, it.id).find((a) => a.visibility === level);
+  return labelHtml(viewer, level, `: ${LABEL[level].who}${cause ? `, because "${cause.title}" is ${level}` : ''}`);
+}
+// For something shown on its parent's page: say it only when it is stricter than that page.
+function innerLabel(world, viewer, it, parent) {
+  const level = effectiveVisibility(world, it.id);
+  return level === effectiveVisibility(world, parent.id) ? '' : labelHtml(viewer, level);
+}
+const EMPTY = '<p class="empty">Nothing on this wall yet.</p>';
+const wall = (kind, tiles) => (tiles.length ? `<ul class="${kind}">${tiles.join('')}</ul>` : EMPTY);
 const FALLBACK = '/static/fallback-cover.svg';
 const pathFor = (it) => `/${{ folder: 'f', character: 'c', outfit: 'o' }[it.kind]}/${it.id}`;
 const childrenOf = (world, id, kinds) => world.all.filter((it) => it.parent_id === id && kinds.includes(it.kind));
@@ -218,66 +264,66 @@ async function coverSrc(env, world, viewer, it) {
   return cover && cover.kind === 'image' && canSee(world, viewer, cover.id) ? imageUrl(env, world, viewer, cover, 'thumb') : FALLBACK;
 }
 async function tile(env, world, viewer, base, it) {
-  return `<li><a href="${base}${pathFor(it)}"><img src="${esc(await coverSrc(env, world, viewer, it))}" alt=""><span>${esc(it.title)}</span></a></li>`;
+  return `<li><a href="${base}${pathFor(it)}"><img src="${esc(await coverSrc(env, world, viewer, it))}" alt=""><span class="name">${esc(it.title)}</span>${labelHtml(viewer, effectiveVisibility(world, it.id))}</a></li>`;
 }
-async function gallery(env, world, viewer, parentId) {
-  const imgs = childrenOf(world, parentId, ['image']).filter((im) => canSee(world, viewer, im.id));
+async function gallery(env, world, viewer, parent) {
+  const imgs = childrenOf(world, parent.id, ['image']).filter((im) => canSee(world, viewer, im.id));
   const parts = [];
-  for (const im of imgs) {
+  for (const [i, im] of imgs.entries()) {
+    const name = esc(im.title || `${parent.title}, image ${i + 1}`); // counts only what this viewer sees
     const display = await imageUrl(env, world, viewer, im, 'display');
     const thumb = await imageUrl(env, world, viewer, im, 'thumb');
     const dl = viewer.kind === 'owner' || (viewer.kind === 'link' && linkDownloads(viewer.link))
-      ? ` <a href="${esc(await imageUrl(env, world, viewer, im, 'original'))}" download>download</a>` : '';
-    parts.push(`<li><a href="${esc(display)}"><img src="${esc(thumb)}" alt="${esc(im.title)}"></a>${dl}</li>`);
+      ? `<a href="${esc(await imageUrl(env, world, viewer, im, 'original'))}" download aria-label="Download ${name}">Download</a>` : '';
+    const under = innerLabel(world, viewer, im, parent) + dl;
+    parts.push(`<li><a href="${esc(display)}"><img src="${esc(thumb)}" alt="${name}"></a>${under && `<div class="under">${under}</div>`}</li>`);
   }
-  return { html: `<ul class="gallery">${parts.join('')}</ul>`, first: imgs[0] };
+  return { html: wall('gallery', parts), first: imgs[0] };
 }
 
 async function renderItemPage(env, world, viewer, base, it) {
   const noindex = viewer.kind !== 'visitor' || effectiveVisibility(world, it.id) !== 'public';
   const sees = (id) => canSee(world, viewer, id);
-  let body = `<h1>${esc(it.title)}</h1>`;
+  let body = `<h1>${esc(it.title)}</h1>${pageLabel(world, viewer, it)}`;
   let ogImg;
   if (it.kind === 'folder') {
     const kids = childrenOf(world, it.id, ['folder', 'character']).filter((k) => sees(k.id));
-    body += `<p data-count="${kids.length}">${kids.length} item${kids.length === 1 ? '' : 's'}</p><ul class="grid">`;
-    for (const k of kids) body += await tile(env, world, viewer, base, k);
-    body += '</ul>';
+    body += `<p data-count="${kids.length}">${kids.length} item${kids.length === 1 ? '' : 's'}</p>`;
+    body += wall('grid', await Promise.all(kids.map((k) => tile(env, world, viewer, base, k))));
   } else {
-    if (it.tags.length) body += `<p>${it.tags.map((t) => `<a href="/tag/${encodeURIComponent(t)}">#${esc(t)}</a>`).join(' ')}</p>`;
-    const g = await gallery(env, world, viewer, it.id);
+    if (it.tags.length) body += `<p class="links">${it.tags.map((t) => `<a href="/tag/${encodeURIComponent(t)}">#${esc(t)}</a>`).join(' ')}</p>`;
+    const g = await gallery(env, world, viewer, it);
     body += g.html;
     if (g.first) ogImg = g.first;
     if (it.kind === 'character') {
-      for (const o of childrenOf(world, it.id, ['outfit']).filter((o) => sees(o.id))) {
-        body += `<section><h2><a href="${base}${pathFor(o)}">${esc(o.title)}</a></h2>${(await gallery(env, world, viewer, o.id)).html}</section>`;
-      }
+      const outfits = await Promise.all(childrenOf(world, it.id, ['outfit']).filter((o) => sees(o.id)).map(async (o) =>
+        `<section><h2><a href="${base}${pathFor(o)}">${esc(o.title)}</a></h2>${innerLabel(world, viewer, o, it)}${(await gallery(env, world, viewer, o)).html}</section>`));
+      if (outfits.length) body += `<div class="outfits">${outfits.join('')}</div>`;
       const rels = world.rels.filter((r) => r.from_id === it.id && world.byId.get(r.to_id) && sees(r.to_id));
       if (rels.length) {
-        body += '<ul class="relationships">' + rels.map((r) =>
+        body += '<h2>Relationships</h2><ul class="relationships">' + rels.map((r) =>
           `<li data-relationship><a href="${base}/c/${r.to_id}">${esc(world.byId.get(r.to_id).title)}</a> ${esc(r.label)}</li>`).join('') + '</ul>';
       }
       const sibs = childrenOf(world, it.parent_id, ['character']).filter((s) => sees(s.id));
       const i = sibs.findIndex((s) => s.id === it.id);
-      const nav = [[sibs[i - 1], 'prev'], [sibs[i + 1], 'next']].filter(([s]) => s)
-        .map(([s, rel]) => `<a rel="${rel}" href="${base}/c/${s.id}">${rel}: ${esc(s.title)}</a>`).join(' ');
-      if (nav) body += `<nav>${nav}</nav>`;
+      const nav = [[sibs[i - 1], 'prev', 'Previous'], [sibs[i + 1], 'next', 'Next']].filter(([s]) => s)
+        .map(([s, rel, word]) => `<a rel="${rel}" href="${base}/c/${s.id}">${word}: ${esc(s.title)}</a>`).join(' ');
+      if (nav) body += `<nav aria-label="More characters">${nav}</nav>`;
     }
   }
   const cover = it.cover_image_id && world.byId.get(it.cover_image_id);
   if (cover && cover.kind === 'image' && sees(cover.id)) ogImg = cover;
   const og = { title: it.title, image: ogImg ? await imageUrl(env, world, viewer, ogImg, 'display') : '' };
-  return page({ title: it.title, body, noindex, og });
+  return page({ title: it.title, body, noindex, og, owner: viewer.kind === 'owner' });
 }
 
 // Public surfaces list only what a visitor may see, whoever is asking.
 const publicCharacters = (world) => world.all.filter((it) => it.kind === 'character' && canSee(world, { kind: 'visitor' }, it.id));
 
-async function listingPage(env, world, title, items) {
+async function listingPage(env, world, owner, title, items) {
   const visitor = { kind: 'visitor', now: Date.now() };
-  let body = `<h1>${esc(title)}</h1><ul class="grid">`;
-  for (const it of items) body += await tile(env, world, visitor, '', it);
-  return page({ title, body: body + '</ul>' });
+  const tiles = await Promise.all(items.map((it) => tile(env, world, visitor, '', it)));
+  return page({ title, body: `<h1>${esc(title)}</h1>${wall('grid', tiles)}`, owner });
 }
 
 // ---------- owner API ----------
@@ -449,7 +495,7 @@ function loginPage(session, { wrong = false, notice = '', status = wrong ? 401 :
       (wrong ? '<p id="error" role="alert">Wrong password. Try again.</p>' : '') +
       `<input id="password" name="password" type="password" autocomplete="current-password" required autofocus${wrong ? ' aria-invalid="true" aria-describedby="error"' : ''}>` +
       '<button>Log in</button></form>';
-  const res = page({ title: session ? 'Logged in' : 'Log in', body, noindex: true, status });
+  const res = page({ title: session ? 'Logged in' : 'Log in', body, noindex: true, status, owner: !!session });
   // Never inside another website's page, where it could trick the owner into using up their tries.
   res.headers.set('content-security-policy', "frame-ancestors 'none'");
   return res;
@@ -548,10 +594,10 @@ async function route(req, env, session) {
   const origin = url.origin;
   const pubChars = publicCharacters(world);
   switch (url.pathname) {
-    case '/': return listingPage(env, world, 'Gallery', pubChars);
+    case '/': return listingPage(env, world, owner, 'Gallery', pubChars);
     case '/search': {
       const q = (url.searchParams.get('q') || '').toLowerCase();
-      return listingPage(env, world, 'Search', q ? pubChars.filter((c) => c.title.toLowerCase().includes(q)) : []);
+      return listingPage(env, world, owner, 'Search', q ? pubChars.filter((c) => c.title.toLowerCase().includes(q)) : []);
     }
     case '/sitemap.xml': {
       const pub = world.all.filter((it) => it.kind !== 'image' && canSee(world, { kind: 'visitor' }, it.id));
@@ -566,7 +612,7 @@ async function route(req, env, session) {
   if (parts[1] === 'tag' && parts[2]) {
     let tag;
     try { tag = decodeURIComponent(parts[2]); } catch { return notFound(); }
-    return listingPage(env, world, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
+    return listingPage(env, world, owner, `#${tag}`, pubChars.filter((c) => c.tags.includes(tag)));
   }
   return notFound();
 }
