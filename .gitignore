@@ -4,3 +4,4 @@ node_modules/
 live-check.json
 .env.*
 .dev.vars*
+page-check/

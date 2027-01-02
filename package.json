@@ -6,6 +6,7 @@
     "dev": "wrangler dev",
     "test": "vitest run",
     "test:leaks": "node scripts/leak-gate.js",
+    "test:pages": "node scripts/page-check.js",
     "deploy": "wrangler deploy",
     "predeploy": "node scripts/deploy-guard.js && npm run test:leaks && npm test",
     "postdeploy": "node scripts/live-check.js"
