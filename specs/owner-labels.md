@@ -1,0 +1,25 @@
+# Private and unlisted labels for the owner
+
+Status: **draft, waiting for the owner's yes.** No code yet.
+
+## Why
+
+When you are logged in, private and unlisted things look exactly like public ones. You can't tell what visitors see without logging out.
+
+## What changes
+
+Only what you see while logged in. Nobody gains or loses access to anything.
+
+- **B1.** On a private or unlisted page, a line under the name says which it is and who can see it: "Private: only you can see this" or "Unlisted: only people with a share link can see this".
+- **B2.** If the page is hidden because of a folder or character above it, the line also says so: because "Sample cast" is private.
+- **B3.** In a folder, each hidden item has "Private" or "Unlisted" under its name.
+- **B4.** On a character page, an outfit or picture has a label only when it is stricter than the page around it.
+- **B5.** Public things have no label.
+- **B6.** A visitor or share-link viewer never sees a label, on any page, even for things their link lets them open.
+- **B7.** Right-click works for you while you are logged in. It stays blocked for visitors. ([SPEC section 2](../SPEC.md): blocking is "off for the owner".)
+
+A label is an icon and a word, never color alone. It always shows the real, strictest visibility, from the one visibility function.
+
+## Not covered
+
+Changing visibility from the page. Labels only show it.
