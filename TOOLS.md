@@ -33,3 +33,8 @@ Approved by the owner on 2027-01-01 for the local site only: the Playwright (Mic
 - **Limit:** block every request except the local site's own address. The browser can click, submit, upload and reach other sites, so each script must set this block itself.
 - **Site data:** start it the way `test/global-setup.js` does, with a fresh local database and the test values. No real credentials.
 - **Ruled out:** Microsoft's Playwright MCP server (new package, includes a run-any-code tool) and Claude in Chrome (uses the owner's own signed-in browser).
+
+## Delegating
+
+- Use a tool or skill when a single defined action is needed; you stay responsible for the result.
+- Use a subagent when a whole judgment is needed, such as a review or a research question. Give it the full goal, what is already ruled out and the form of the answer. Subagents report back to you and do not hand off to each other.
