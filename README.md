@@ -13,6 +13,10 @@ A personal site for character art. One owner uploads, visitors only look. What i
 
 Details: [specs/login-sessions.md](specs/login-sessions.md).
 
+## Editing a character's info and bio
+
+Log in, open the character, and press "Edit info and bio". Empty boxes are not shown on the page. Everyone who can open the character can read what you write there. Details: [specs/character-profile.md](specs/character-profile.md).
+
 ## Working on it
 
 - `npm ci`, then `npm run dev` to run it on your computer. Set `OWNER_PASSWORD` and `SIGNING_SECRET` in a `.env` file first. Never commit that file.
