@@ -19,6 +19,7 @@ const SCHEMA = [
     expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS login_tries (who TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tries INTEGER NOT NULL, until INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS profiles (item_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, fields TEXT NOT NULL, bio TEXT NOT NULL)`,
 ];
 let schemaReady;
 const ensureSchema = (env) => (schemaReady ??= env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s))));
@@ -216,6 +217,16 @@ const CSS = [
   'form button{min-height:44px;padding:8px 24px;border:1px solid var(--ink);border-radius:0;background:var(--ink);color:var(--wall);font:inherit;cursor:pointer}',
   'form button.quiet{background:var(--wall);color:var(--ink)}form button:hover{text-decoration:underline;text-underline-offset:.2em}',
   'form input+button{margin-top:20px}form p{margin:0 0 12px}form p[role=alert]{margin:8px 0 16px;font-weight:600}',
+  // A character's info fields and bio, and the page that edits them.
+  'dl.info{display:flex;flex-wrap:wrap;gap:16px 40px;margin:0 0 40px}dl.info div{max-width:100%}dl.info dt{color:var(--muted)}dl.info dd{margin:0;font-size:1.125rem}',
+  '.bio{max-width:65ch;font-size:1.125rem}.bio ul{list-style:disc;margin:0 0 20px;padding-left:1.25em}',
+  `.bio h3{font:600 1.375rem/1.3 ${SERIF};margin:32px 0 8px}`,
+  'form.edit{max-width:560px}form.edit h2{margin:48px 0 8px}form.edit label{margin-top:16px}form.edit p{color:var(--muted)}',
+  'form textarea{display:block;width:100%;box-sizing:border-box;min-height:320px;padding:8px 12px;border:1px solid var(--muted);border-radius:0;background:var(--wall);color:var(--ink);font:inherit;resize:vertical}',
+  'form [aria-invalid]{border:2px solid var(--ink)}form.edit .mistake{margin:6px 0 0;color:var(--ink);font-weight:600}',
+  'form.edit .pair{display:grid;grid-template-columns:2fr 3fr;gap:0 16px}form.edit .pair .mistake{grid-column:1/-1}',
+  'div.problems{max-width:560px;box-sizing:border-box;border:2px solid var(--ink);padding:16px 20px;margin:0 0 32px}div.problems p{margin:0;font-weight:600}div.problems a{display:inline-block;padding:6px 0}',
+  'form.edit p.links{margin:24px 0 0;align-items:center}form.edit p.links button{margin:0}form.edit p.links a{color:var(--ink)}',
   '@media (max-width:860px){ul.gallery,div.outfits{grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 24px}ul.gallery{--hang:min(352px,62vw)}}',
   '@media (max-width:600px){ul.grid{grid-template-columns:repeat(2,minmax(0,1fr))}ul.grid,ul.gallery{gap:28px 16px}div.outfits{gap:40px 16px}img{border-width:6px}ul.grid .name{margin-top:10px}h2{margin-top:48px}div.outfits,main nav{margin-top:48px}}',
   '@media (prefers-reduced-motion:reduce){img{transition:none}}',
@@ -281,6 +292,113 @@ async function gallery(env, world, viewer, parent) {
   return { html: wall('gallery', parts), first: imgs[0] };
 }
 
+// ---------- info fields and bio (specs/character-profile.md) ----------
+const KNOWN_FIELDS = ['Pronouns', 'Age', 'Species', 'Gender', 'Height', 'Birthday'];
+const NAME_MAX = 40, VALUE_MAX = 200, BIO_MAX = 20_000, SPARE_ROWS = 3;
+
+// Call only for a character this viewer may see. Lists never read profiles. `known` lines up with KNOWN_FIELDS, `own` holds [name, value].
+async function loadProfile(env, id) {
+  const row = await env.DB.prepare('SELECT fields, bio FROM profiles WHERE owner_id = ? AND item_id = ?').bind(OWNER, id).first();
+  return row ? { ...JSON.parse(row.fields), bio: row.bio } : { known: KNOWN_FIELDS.map(() => ''), own: [], bio: '' };
+}
+function infoHtml({ known, own }) {
+  const rows = [...KNOWN_FIELDS.map((name, i) => [name, known[i]]), ...own].filter(([, value]) => value);
+  return rows.length ? `<dl class="info">${rows.map(([name, value]) => `<div><dt>${esc(name)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : '';
+}
+
+const emphasis = (html) => html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
+// Everything is escaped first, so the only tags that can come out are the ones written here.
+function inlineHtml(text) {
+  const links = [];
+  const held = esc(text).replace(/\[([^[\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, words, to) => `\0${links.push(`<a href="${to}">${emphasis(words)}</a>`) - 1}\0`);
+  return emphasis(held).replace(/\0(\d+)\0/g, (_, i) => links[i]);
+}
+function bioHtml(bio) {
+  const out = [];
+  let kind = null, lines = [];
+  const flush = () => {
+    if (kind === 'p') out.push(`<p>${lines.join('<br>')}</p>`);
+    if (kind === 'ul') out.push(`<ul>${lines.map((l) => `<li>${l}</li>`).join('')}</ul>`);
+    kind = null; lines = [];
+  };
+  const add = (k, line) => { if (kind !== k) flush(); kind = k; lines.push(inlineHtml(line)); };
+  for (const line of bio.split('\n')) {
+    if (!line.trim()) flush();
+    else if (line.startsWith('## ')) { flush(); out.push(`<h3>${inlineHtml(line.slice(3))}</h3>`); }
+    else if (line.startsWith('- ')) add('ul', line.slice(2));
+    else add('p', line);
+  }
+  flush();
+  return out.length ? `<h2>About</h2><div class="bio">${out.join('')}</div>` : '';
+}
+
+// The form as a profile, or null when part of it is missing: a cut-off form must never wipe what is saved.
+function readProfileForm(form) {
+  const known = KNOWN_FIELDS.map((name) => form?.get(name.toLowerCase()));
+  const names = form?.getAll('label') ?? [], values = form?.getAll('value') ?? [], bio = form?.get('bio');
+  if ([...known, ...names, ...values, bio].some((v) => typeof v !== 'string') || names.length !== values.length) return null;
+  return {
+    known: known.map((v) => v.trim()),
+    own: names.map((name, i) => [name.trim(), values[i].trim()]).filter(([name, value]) => name || value),
+    bio: bio.replace(/\r\n?/g, '\n').replaceAll('\0', ''),
+  };
+}
+// Mistakes by the id of the box they are in.
+function profileMistakes({ known, own, bio }) {
+  const found = {};
+  const tooLong = (id, what, text, max) => { if (text.length > max) found[id] = `${what} is ${text.length.toLocaleString('en')} characters. Shorten it to ${max.toLocaleString('en')} or fewer.`; };
+  KNOWN_FIELDS.forEach((name, i) => tooLong(name.toLowerCase(), name, known[i], VALUE_MAX));
+  own.forEach(([name, value], i) => {
+    if (!name) found[`label-${i}`] = `Your field ${i + 1} has a value but no name. Add a name, or clear the value.`;
+    tooLong(`label-${i}`, `The name of your field ${i + 1}`, name, NAME_MAX);
+    tooLong(`value-${i}`, `The value of your field ${i + 1}`, value, VALUE_MAX);
+  });
+  tooLong('bio', 'The bio', bio, BIO_MAX);
+  return found;
+}
+
+function editPage(it, profile, { mistakes = {}, notice = '', status = 200 } = {}) {
+  const list = Object.entries(mistakes);
+  const marks = (id, hint) => {
+    const by = [hint, mistakes[id] && `${id}-mistake`].filter(Boolean).join(' ');
+    return `${by && ` aria-describedby="${by}"`}${mistakes[id] ? ' aria-invalid="true"' : ''}`;
+  };
+  const mistake = (id) => (mistakes[id] ? `<p class="mistake" id="${id}-mistake">${esc(mistakes[id])}</p>` : '');
+  const box = (id, name, label, value) => `<div><label for="${id}">${label}</label><input id="${id}" name="${name}" value="${esc(value)}" autocomplete="off"${marks(id)}></div>`;
+  const pairs = [...profile.own, ...Array(SPARE_ROWS).fill(['', ''])];
+  const body = `<h1>Edit ${esc(it.title)}</h1>` +
+    (list.length ? `<div class="problems" role="alert"><p>Nothing was saved yet. Please fix:</p><ul>${list.map(([id, text]) => `<li><a href="#${id}">${esc(text)}</a></li>`).join('')}</ul></div>` : '') +
+    (notice && `<div class="problems" role="alert"><p>${notice}</p></div>`) +
+    `<form class="edit" method="post" action="${pathFor(it)}/edit">` +
+    '<p>Everyone who can open this character can read all of this. Empty boxes are not shown.</p>' +
+    '<h2>Info</h2>' + KNOWN_FIELDS.map((name, i) => box(name.toLowerCase(), name.toLowerCase(), name, profile.known[i]) + mistake(name.toLowerCase())).join('') +
+    `<h2>Your own fields</h2><p>Anything else, such as Occupation. To get more empty rows, save and come back.</p>` +
+    pairs.map(([name, value], i) => `<div class="pair" role="group" aria-label="Your field ${i + 1}">${box(`label-${i}`, 'label', 'Name', name)}${box(`value-${i}`, 'value', 'Value', value)}${mistake(`label-${i}`)}${mistake(`value-${i}`)}</div>`).join('') +
+    '<h2><label for="bio">Bio</label></h2>' +
+    '<p id="bio-hint">**bold**, *italic*, [link words](https://example.com). Start a line with ## for a heading or - for a list. Leave an empty line between paragraphs.</p>' +
+    // The line break after the tag is dropped by browsers; without it, a bio's own first empty line would be.
+    `<textarea id="bio" name="bio"${marks('bio', 'bio-hint')}>\n${esc(profile.bio)}</textarea>${mistake('bio')}` +
+    `<p class="links"><button>Save</button><a href="${pathFor(it)}">Cancel</a></p></form>`;
+  return page({ title: `Edit ${it.title}`, body, noindex: true, owner: true, status });
+}
+
+// Only reached by the logged-in owner, at the plain address.
+async function editCharacter(req, env, it) {
+  if (req.method !== 'POST') return editPage(it, await loadProfile(env, it.id));
+  const origin = req.headers.get('origin');
+  if (origin !== null && origin !== new URL(req.url).origin) {
+    return editPage(it, await loadProfile(env, it.id), { status: 403, notice: 'Nothing was saved, because the form came from another website. Please use this page.' });
+  }
+  const profile = readProfileForm(await req.formData().catch(() => null));
+  if (!profile) return editPage(it, await loadProfile(env, it.id), { status: 400, notice: 'Nothing was saved, because part of the form did not arrive. Please try again.' });
+  const mistakes = profileMistakes(profile);
+  if (Object.keys(mistakes).length) return editPage(it, profile, { status: 400, mistakes });
+  const { bio, ...fields } = profile;
+  await env.DB.prepare(`INSERT INTO profiles (item_id, owner_id, fields, bio) VALUES (?,?,?,?)
+    ON CONFLICT (item_id) DO UPDATE SET fields = excluded.fields, bio = excluded.bio`).bind(it.id, OWNER, JSON.stringify(fields), bio).run();
+  return new Response(null, { status: 303, headers: { location: pathFor(it), 'cache-control': 'private, no-store' } });
+}
+
 async function renderItemPage(env, world, viewer, base, it) {
   const noindex = viewer.kind !== 'visitor' || effectiveVisibility(world, it.id) !== 'public';
   const sees = (id) => canSee(world, viewer, id);
@@ -292,8 +410,12 @@ async function renderItemPage(env, world, viewer, base, it) {
     body += wall('grid', await Promise.all(kids.map((k) => tile(env, world, viewer, base, k))));
   } else {
     if (it.tags.length) body += `<p class="links">${it.tags.map((t) => `<a href="/tag/${encodeURIComponent(t)}">#${esc(t)}</a>`).join(' ')}</p>`;
+    const profile = it.kind === 'character' ? await loadProfile(env, it.id) : null;
+    if (profile && viewer.kind === 'owner') body += `<p class="links"><a href="${pathFor(it)}/edit">Edit info and bio</a></p>`;
+    if (profile) body += infoHtml(profile);
     const g = await gallery(env, world, viewer, it);
     body += g.html;
+    if (profile) body += bioHtml(profile.bio);
     if (g.first) ogImg = g.first;
     if (it.kind === 'character') {
       const outfits = await Promise.all(childrenOf(world, it.id, ['outfit']).filter((o) => sees(o.id)).map(async (o) =>
@@ -563,7 +685,8 @@ async function route(req, env, session) {
   const login = await loginRoutes(req, env, url.pathname, session, clock(req, env));
   if (login) return login;
   if (parts[1] === 'api') return owner ? ownerApi(req, env, url, parts) : json({ error: 'login required' }, 401);
-  if (req.method !== 'GET' && req.method !== 'HEAD') return notFound();
+  const editing = owner && parts[1] === 'c' && parts[3] === 'edit' && parts.length === 4;
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !(editing && req.method === 'POST')) return notFound();
   if (url.pathname === FALLBACK) {
     return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="100%" height="100%" fill="#f3f1ee"/></svg>',
       { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
@@ -571,6 +694,11 @@ async function route(req, env, session) {
 
   const world = await loadWorld(env);
   if (parts[1] === 'i') return serveImage(req, env, url, world, owner, parts[2], parts[3]);
+
+  if (editing) {
+    const it = world.byId.get(parts[2]);
+    return it?.kind === 'character' ? editCharacter(req, env, it) : notFound();
+  }
 
   const now = clock(req, env);
   let viewer = owner ? { kind: 'owner', now } : { kind: 'visitor', now };
