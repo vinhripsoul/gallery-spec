@@ -1,11 +1,13 @@
 // `npm run test:pages`: opens the real pages in a real browser and checks what a person would see.
 // Starts the local site with a fresh database and made-up art, then goes through the pages logged out and
-// logged in, at a phone and a desktop width. Screenshots go to page-check/ (git ignores it).
+// logged in, at a phone and a desktop width, and then through every other rule in page-check-rules.js.
+// Screenshots go to page-check/ (git ignores it). Fails if a check fails, or if a numbered rule has no check.
 // Numbers are statements in ACCEPTANCE-visibility.md; L numbers are scenarios in specs/login-sessions.md.
 import { createRequire } from 'node:module';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { startServer } from '../test/global-setup.js';
 import { BASE, login, folder, character, outfit, update, relate, shareLink, uid } from '../test/helpers.js';
+import { checkRules } from './page-check-rules.js';
 
 const OUT = 'page-check';
 const PASSWORD = 'test-owner-pw'; // the throwaway value the tests use
@@ -32,7 +34,8 @@ async function check(where, name, fn) {
 }
 
 // ---------- made-up art and characters ----------
-async function seed(browser) {
+// Returns upload(parent id, title, [width, height, background, figure], visibility) -> { id, title, bytes }.
+async function painter(browser) {
   const tab = await browser.newPage();
   const art = async (w, h, bg, fg) => Buffer.from(await tab.evaluate(([w, h, bg, fg]) => {
     const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
@@ -42,16 +45,19 @@ async function seed(browser) {
     g.beginPath(); g.ellipse(w / 2, h * 0.95, s * 0.32, h * 0.38, 0, Math.PI, 0); g.fill();
     return c.toDataURL('image/png').split(',')[1];
   }, [w, h, bg, fg]), 'base64');
-  const upload = async (parent, title, size, visibility = 'public') => {
+  return async (parent, title, size, visibility = 'public') => {
+    const bytes = await art(...size);
     const r = await fetch(`${BASE}/api/images?${new URLSearchParams({ parent_id: parent, title, visibility })}`,
-      { method: 'POST', headers: { cookie: await login(), 'content-type': 'image/png' }, body: await art(...size) });
+      { method: 'POST', headers: { cookie: await login(), 'content-type': 'image/png' }, body: bytes });
     if (!r.ok) throw new Error(`upload failed: ${r.status}`);
-    return (await r.json()).id;
+    return { id: (await r.json()).id, title, bytes };
   };
+}
+async function seed(upload) {
   const cast = await folder({ title: 'Sample cast', visibility: 'public' });
   const person = async (title, visibility, bg, fg) => {
     const c = await character({ parent: cast.id, title, visibility, tags: ['sample', 'fantasy'] });
-    await update(c.id, { cover_image_id: await upload(c.id, `${title} portrait`, [800, 1000, bg, fg]) });
+    await update(c.id, { cover_image_id: (await upload(c.id, `${title} portrait`, [800, 1000, bg, fg])).id });
     await upload(c.id, `${title} full body`, [600, 1100, fg, bg]);
     await upload(c.id, `${title} ref sheet`, [1400, 800, '#efece6', fg]);
     return c;
@@ -64,7 +70,7 @@ async function seed(browser) {
     friend: await person('Bram', 'public', '#b4a0c8', '#5a4a6e'),
   };
   const ash = world.public.id;
-  world.wip = await upload(ash, 'Ash WIP', [800, 800, '#888888', '#333333'], 'private');
+  world.wip = (await upload(ash, 'Ash WIP', [800, 800, '#888888', '#333333'], 'private')).id;
   const coat = await outfit({ parent: ash, title: 'Winter coat', visibility: 'public' });
   await upload(coat.id, 'Ash in a coat', [800, 1000, '#dfe6ea', '#4a5a66']);
   const secret = await outfit({ parent: ash, title: 'Secret disguise', visibility: 'private' });
@@ -73,7 +79,6 @@ async function seed(browser) {
   await relate(ash, world.unlisted.id, 'rival');
   await relate(ash, world.private.id, 'former captain');
   world.link = await shareLink(world.unlisted.id);
-  await tab.close();
   return world;
 }
 
@@ -90,9 +95,10 @@ async function visit(browser, size, world) {
   const plain = (k) => `/c/${world[k].id}`;
   const text = () => tab.locator('body').innerText();
   const open = async (path) => {
-    const res = await tab.goto(BASE + path, { waitUntil: 'networkidle' });
+    const res = await tab.goto(BASE + path, { waitUntil: 'load' });
     return { status: res.status(), robots: res.headers()['x-robots-tag'] || '', html: await tab.content() };
   };
+  const raw = async (path) => (await ctx.request.get(BASE + path)).text(); // for files a browser would not draw
   const shot = (name) => tab.screenshot({ path: `${OUT}/${size}-${name}.png`, fullPage: true });
   const looksRight = (where) => check(where, 'Layout: every image loaded and nothing runs off the side', () => tab.evaluate(() => {
     const broken = [...document.images].filter((i) => !i.complete || !i.naturalWidth).length;
@@ -107,7 +113,7 @@ async function visit(browser, size, world) {
     const got = await open(path);
     return (got.status === 404 && got.html === made.html) || { status: got.status };
   };
-  const submit = async (button) => { await Promise.all([tab.waitForNavigation({ waitUntil: 'networkidle' }), tab.getByRole('button', { name: button, exact: true }).click()]); };
+  const submit = async (button) => { await Promise.all([tab.waitForNavigation({ waitUntil: 'load' }), tab.getByRole('button', { name: button, exact: true }).click()]); };
 
   // Logged out
   let at = `${size}, logged out`;
@@ -115,14 +121,18 @@ async function visit(browser, size, world) {
   let res = await open(plain('public'));
   await shot('logged-out-public');
   await check(at, '1. Public page loads', async () => res.status === 200 && shows('Ash', 4));
-  await check(at, '2. Public page has no noindex', () => !/noindex/.test(res.robots + res.html));
+  await check(at, '2. Public page has no noindex and is in the sitemap', async () =>
+    !/noindex/.test(res.robots + res.html) && (await raw('/sitemap.xml')).includes(plain('public')));
   await check(at, '15. Private image and private outfit are hidden, the rest still shows', () =>
     !res.html.includes(world.wip) && !/Secret disguise|Ash WIP/.test(res.html) && res.html.includes('Winter coat'));
   await check(at, '18. Hidden related characters are gone, the visible one stays', () =>
     /older sister/.test(res.html) && !/rival|former captain/.test(res.html));
   await check(at, '19. No hidden name anywhere on the page', () => !/Mira|Davin/.test(res.html));
-  await check(at, '20. Public images use plain addresses', () =>
-    tab.locator('ul.gallery img').evaluateAll((all) => all.every((i) => !i.src.includes('sig='))));
+  await check(at, '20. Public images use plain addresses that a browser may cache', async () => {
+    const all = await tab.locator('ul.gallery a').evaluateAll((links) => links.map((a) => a.href));
+    const cacheable = await Promise.all(all.map(async (u) => /public/.test((await ctx.request.get(u)).headers()['cache-control'])));
+    return (all.length === 4 && all.every((u) => !u.includes('sig=')) && cacheable.every(Boolean)) || { all, cacheable };
+  });
   await looksRight(`${at}, public`);
   await check(at, '4. Unlisted page is the same Not found as a made-up address', () => sameAsMadeUp(plain('unlisted'), made));
   await shot('logged-out-unlisted');
@@ -136,6 +146,16 @@ async function visit(browser, size, world) {
     });
   }
   await check(at, '7. The folder count leaves out hidden characters', async () => /\b2 items/i.test(await text()));
+  await check(at, '3 and 7. The sitemap and RSS list the public characters only', async () => {
+    const files = [await raw('/sitemap.xml'), await raw('/rss.xml')];
+    const has = (k) => files.map((f) => f.includes(plain(k)));
+    return [...has('public'), ...has('friend')].every(Boolean) && ![...has('unlisted'), ...has('private')].some(Boolean) && !/Mira|Davin/.test(files.join());
+  });
+  await check(at, '7 and 19. "Next" skips the hidden characters', async () => {
+    await open(plain('public'));
+    await Promise.all([tab.waitForNavigation({ waitUntil: 'load' }), tab.locator('a[rel=next]').click()]);
+    return (await tab.locator('h1').innerText()) === 'Bram' && (await tab.locator('a[rel=prev]').innerText()) === 'Previous: Ash';
+  });
   res = await open(`/s/${world.link}${plain('unlisted')}`);
   await shot('logged-out-unlisted-by-share-link');
   await check(at, '5. Unlisted page loads through its share link', async () => res.status === 200 && shows('Mira', 3));
@@ -180,17 +200,27 @@ async function visit(browser, size, world) {
 // ---------- run ----------
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT);
-const stopServer = await startServer({ testClock: false });
+const stopServer = await startServer(); // with the test clock, so the rules about time can be checked
 process.once('SIGINT', async () => { await stopServer(); process.exit(130); });
 let browser;
 try {
   browser = await chromium.launch();
-  const world = await seed(browser);
-  for (const size of Object.keys(SIZES)) await visit(browser, size, world);
+  const upload = await painter(browser);
+  const world = await seed(upload);
+  // A part that stops halfway is one failed check, and the other parts still run.
+  const part = (name, run) => run().catch((e) => check(name, 'Ran to the end', () => { throw e; }));
+  await Promise.all(Object.keys(SIZES).map((size) => part(size, () => visit(browser, size, world))));
+  await part('rules', () => checkRules({ browser, check, upload, sizes: SIZES, out: OUT, password: PASSWORD }));
 } finally {
   await browser?.close();
   await stopServer();
 }
 const failed = results.filter((r) => r.problem);
-console.log(`\nPage check: ${results.length - failed.length} of ${results.length} checks passed. Screenshots: ${OUT}/`);
-if (failed.length) process.exitCode = 1;
+// Every numbered rule needs at least one check whose name starts with its number, such as "3 and 7. ..." or "L9. ...".
+const numbersOf = (name) => name.match(/^(L?\d+(?: and L?\d+)*)\. /)?.[1].split(' and ') ?? [];
+const checked = new Set(results.flatMap((r) => numbersOf(r.name)));
+const rules = [...readFileSync('ACCEPTANCE-visibility.md', 'utf8').matchAll(/^(\d+)\. /gm), ...readFileSync('specs/login-sessions.md', 'utf8').matchAll(/^\*\*(L\d+)\. /gm)].map((m) => m[1]);
+const missing = rules.filter((n) => !checked.has(n));
+console.log(`\nNumbered rules with a check: ${rules.length - missing.length} of ${rules.length}.${missing.length ? ` Missing: ${missing.join(', ')}` : ''}`);
+console.log(`Page check: ${results.length - failed.length} of ${results.length} checks passed. Screenshots: ${OUT}/`);
+if (failed.length || missing.length || !rules.length) process.exitCode = 1;
