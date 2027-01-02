@@ -54,6 +54,7 @@ test('The live check passes on a site that leaks nothing, and rolls nothing back
 test('When an unlisted page opens at its plain address, the live check fails and asks for a rollback.', async () => {
   await update(unlisted, { visibility: 'public' });
   const { status, out, rollbacks } = liveCheck();
+  await update(unlisted, { visibility: 'unlisted' }); // before the checks below, so a failure leaves nothing public
   expect(out).toContain('FAIL  Unlisted page plain address is Not found');
   expect(status).toBe(1);
   expect(rollbacks).toContain('wrangler rollback --yes');
