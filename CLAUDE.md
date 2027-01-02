@@ -15,6 +15,7 @@ Spec is SPEC.md. Where this file and the spec differ, the spec wins.
 - Dev: `npm run dev` (runs `wrangler dev`, local D1 and R2)
 - Test: `npm test`
 - Leak tests: `npm run test:leaks`. Must pass before every merge. Fails if any statement in ACCEPTANCE-visibility.md has no passing test.
+- Page check: `npm run test:pages`. Opens the local site in a browser, saves screenshots to `page-check/`. Needs the cloud workspace's browser.
 - Deploy: `npm run deploy`. The owner runs it (docs/SETUP.md step 8); Claude's commands have no Cloudflare token. Runs leak gate and tests first, then a live check that rolls back on failure.
 - CI and setup: `.github/workflows/`, `docs/SETUP.md`.
 
@@ -24,6 +25,16 @@ Spec is SPEC.md. Where this file and the spec differ, the spec wins.
 - **Protected areas:** anything touching visibility, login, uploads, stored originals or the database layout. Needs an approved spec in `specs/` and failing tests before any code.
 
 When I correct the same thing twice, propose a rule or a test so it cannot happen a third time.
+
+## Done means
+Report every change to the owner under the headings in `.github/pull_request_template.md`, including changes not sent as a pull request.
+
+A change is done when all of these are true. If any is missing, say "not done" and say which.
+- Each of the spec's scenarios has a passing test.
+- All existing tests and the leak tests pass, and you showed the output.
+- For anything visible: the page check ran and you looked at the screenshots.
+- For protected areas: the access-reviewer ran.
+- The change summary is written, including what was not tested.
 
 ## Safety
 - Before a deploy, a database layout change or any change to access rules, give the owner a plain-language summary: what they asked, what you will do, what it affects, what could go wrong, and what is not covered by tests. Then wait for their yes.
