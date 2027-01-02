@@ -1,6 +1,6 @@
 # Private and unlisted labels for the owner
 
-Status: **draft, waiting for the owner's yes.** No code yet.
+Status: **approved 2 Jan 2027.** Each numbered line is one test in test/owner-labels.e2e.test.js.
 
 ## Why
 
