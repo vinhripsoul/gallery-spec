@@ -9,7 +9,7 @@ const UNLISTED = 'Unlisted: only you, and people with a share link';
 // The words of every label on a page, in order.
 const labels = (html) => [...html.matchAll(/<span class="vis">([\s\S]*?)<\/span><\/span>/g)].map((m) => m[1].replace(/<[^>]*>/g, '').replaceAll('&quot;', '"'));
 // The list entry that holds a given item.
-const entry = (html, id) => html.split('<li').find((li) => li.includes(id)) ?? '';
+const entry = (html, id) => [...html.matchAll(/<li>[\s\S]*?<\/li>/g)].map((m) => m[0]).find((li) => li.includes(id)) ?? '';
 
 describe('Owner labels', () => {
   test('B1. A private or unlisted page says which it is and who can see it.', async () => {
