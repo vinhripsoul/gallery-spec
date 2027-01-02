@@ -172,17 +172,18 @@ const CSS = [
   ':focus-visible{outline:3px solid var(--ink);outline-offset:4px}',
   'header.site,main{width:min(1056px,100% - 2*clamp(16px,4vw,32px));margin:0 auto}',
   'header.site{padding:clamp(16px,3vw,28px) 0 12px;border-bottom:1px solid var(--rule)}',
-  `header.site a{display:inline-block;padding:8px 0;font:600 clamp(1.125rem,2.4vw,1.5rem)/1.2 ${SERIF};letter-spacing:.08em;text-transform:uppercase;text-decoration:none}`,
+  `header.site a{display:inline-flex;align-items:center;min-height:44px;font:600 clamp(1.125rem,2.4vw,1.5rem)/1.2 ${SERIF};letter-spacing:.08em;text-transform:uppercase;text-decoration:none}`,
   'header.site a:hover{text-decoration:underline}',
   'main{padding:clamp(24px,5vw,48px) 0 96px}',
   `h1,h2{font-family:${SERIF};font-weight:600;line-height:1.15;text-wrap:balance}`,
   'h1{font-size:clamp(2.125rem,6vw,3.5rem);margin:0 0 clamp(20px,3vw,32px)}',
-  'h2{font-size:clamp(1.5rem,3vw,1.875rem);margin:64px 0 20px}h2 a{display:inline-block;padding:4px 0}',
+  'h2{font-size:clamp(1.5rem,3vw,1.875rem);margin:64px 0 20px}h2 a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}',
   'p{max-width:65ch;margin:0 0 20px}',
   'p[data-count],p.empty,p.lead{color:var(--muted);font-size:1.125rem}',
   // Links that stand alone get a full fingertip of height.
   'p.links{display:flex;flex-wrap:wrap;gap:0 24px;margin:-12px 0 20px}',
-  'p.links a,main nav a,ul.relationships a,ul.gallery a[download]{display:inline-flex;align-items:center;min-height:44px}',
+  'p.links a,main nav a,ul.relationships a,ul.gallery a[download]{display:inline-flex;align-items:center;min-width:44px;min-height:44px;overflow-wrap:anywhere}',
+  // Safari stops announcing a list without bullets, so every <ul> also carries role="list".
   'ul{list-style:none;margin:0;padding:0}',
   'ul.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:48px clamp(24px,4vw,48px)}',
   'ul.grid a{display:block;text-decoration:none}',
@@ -216,8 +217,9 @@ const CSS = [
   'form button{min-height:44px;padding:8px 24px;border:1px solid var(--ink);border-radius:0;background:var(--ink);color:var(--wall);font:inherit;cursor:pointer}',
   'form button.quiet{background:var(--wall);color:var(--ink)}form button:hover{text-decoration:underline;text-underline-offset:.2em}',
   'form input+button{margin-top:20px}form p{margin:0 0 12px}form p[role=alert]{margin:8px 0 16px;font-weight:600}',
-  '@media (max-width:860px){ul.gallery,div.outfits{grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 24px}ul.gallery{--hang:min(352px,62vw)}}',
-  '@media (max-width:600px){ul.grid{grid-template-columns:repeat(2,minmax(0,1fr))}ul.grid,ul.gallery{gap:28px 16px}div.outfits{gap:40px 16px}img{border-width:6px}ul.grid .name{margin-top:10px}h2{margin-top:48px}div.outfits,main nav{margin-top:48px}}',
+  // --pair: two columns, or one when the reader's text is too big for two. 34% stops a third from fitting.
+  '@media (max-width:860px){:root{--pair:repeat(auto-fill,minmax(min(100%,max(8.5rem,34%)),1fr))}ul.gallery,div.outfits{grid-template-columns:var(--pair);gap:32px 24px}ul.gallery{--hang:min(352px,62vw)}}',
+  '@media (max-width:600px){ul.grid{grid-template-columns:var(--pair)}ul.grid,ul.gallery{gap:28px 16px}div.outfits{gap:40px 16px}img{border-width:6px}ul.grid .name{margin-top:10px}h2{margin-top:48px}div.outfits,main nav{margin-top:48px}}',
   '@media (prefers-reduced-motion:reduce){img{transition:none}}',
 ].join('');
 function pageHtml({ title, body, noindex, og = {}, owner = false }) {
@@ -254,7 +256,7 @@ function innerLabel(world, viewer, it, parent) {
   return level === effectiveVisibility(world, parent.id) ? '' : labelHtml(viewer, level);
 }
 const EMPTY = '<p class="empty">Nothing on this wall yet.</p>';
-const wall = (kind, tiles) => (tiles.length ? `<ul class="${kind}">${tiles.join('')}</ul>` : EMPTY);
+const wall = (kind, tiles) => (tiles.length ? `<ul class="${kind}" role="list">${tiles.join('')}</ul>` : EMPTY);
 const FALLBACK = '/static/fallback-cover.svg';
 const pathFor = (it) => `/${{ folder: 'f', character: 'c', outfit: 'o' }[it.kind]}/${it.id}`;
 const childrenOf = (world, id, kinds) => world.all.filter((it) => it.parent_id === id && kinds.includes(it.kind));
@@ -301,7 +303,7 @@ async function renderItemPage(env, world, viewer, base, it) {
       if (outfits.length) body += `<div class="outfits">${outfits.join('')}</div>`;
       const rels = world.rels.filter((r) => r.from_id === it.id && world.byId.get(r.to_id) && sees(r.to_id));
       if (rels.length) {
-        body += '<h2>Relationships</h2><ul class="relationships">' + rels.map((r) =>
+        body += '<h2>Relationships</h2><ul class="relationships" role="list">' + rels.map((r) =>
           `<li data-relationship><a href="${base}/c/${r.to_id}">${esc(world.byId.get(r.to_id).title)}</a> ${esc(r.label)}</li>`).join('') + '</ul>';
       }
       const sibs = childrenOf(world, it.parent_id, ['character']).filter((s) => sees(s.id));
